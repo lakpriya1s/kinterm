@@ -42,6 +42,11 @@ extension Ghostty {
         /// account-reporting hook. See `updateProgramStatus`.
         var programReportsOwnStatus = false
 
+        /// The state in the hook's last report, while the program reports
+        /// its own. Only used to tell watching from working; see
+        /// `ProgramStatus.watching`.
+        var programHookState: Action.ProgramStatus.State?
+
         /// When the program started working on the current request, so a
         /// "finished" notification can say how long it took. Time spent
         /// waiting on the user in between counts too.

@@ -201,6 +201,12 @@ extension Ghostty.Action {
         /// When the program entered its current state.
         var since: Date = Date()
 
+        /// The program is working, but only waiting in the background: its
+        /// turn ended and it left something running, like a monitor, that
+        /// will bring it back on its own. Not part of OSC 7501; the terminal
+        /// works it out. Faces show it calmer than working.
+        var watching = false
+
         /// A name for the program to show to people.
         var appDisplayName: String {
             switch app {

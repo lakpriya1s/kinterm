@@ -1762,7 +1762,8 @@ extension BaseTerminalController {
             .map { statuses in
                 statuses.values
                     .compactMap { $0 }
-                    .max { $0.state.urgency < $1.state.urgency }
+                    // An agent busy now shows over one only watching.
+                    .max { ($0.state.urgency, $0.watching ? 0 : 1) < ($1.state.urgency, $1.watching ? 0 : 1) }
             }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
