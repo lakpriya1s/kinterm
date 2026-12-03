@@ -179,6 +179,9 @@ pub const Application = extern struct {
         /// The configuration for the application.
         config: *Config,
 
+        /// The application window theme selected for this session.
+        window_theme_override: apprt.action.WindowTheme = .config,
+
         /// State and logic for the underlying windowing protocol.
         winproto: winprotopkg.App,
 
@@ -221,7 +224,7 @@ pub const Application = extern struct {
         css_provider: *gtk.CssProvider,
 
         /// Providers for loading custom stylesheets defined by user
-        custom_css_providers: std.ArrayListUnmanaged(*gtk.CssProvider) = .empty,
+        custom_css_providers: std.ArrayList(*gtk.CssProvider) = .empty,
 
         /// A copy of the LANG environment variable that was provided to Ghostty
         /// by the system. If this is null, the LANG environment variable did
@@ -267,6 +270,13 @@ pub const Application = extern struct {
         // Capture GLib/GObject/GTK log messages and funnel them through Zig's
         // logging system rather than just getting dumped directly to stderr.
         _ = glib.logSetWriterFunc(glibLogWriterFunction, null, null);
+
+        // The AT-SPI bridge fetches our program and application names
+        // when the application initializes and establishes itself over D-Bus.
+        // We must do it now since otherwise the application won't have a name
+        // to identify as.
+        glib.setPrgname("Ghostty");
+        glib.setApplicationName("Ghostty");
 
         // Log our GTK versions
         try gtk_version.logVersion();
@@ -767,6 +777,8 @@ pub const Application = extern struct {
 
             .reload_config => try Action.reloadConfig(self, target, value),
 
+            .set_window_theme => Action.setWindowTheme(self, value),
+
             .render => Action.render(target),
 
             .resize_split => return Action.resizeSplit(target, value),
@@ -795,6 +807,7 @@ pub const Application = extern struct {
             .toggle_maximize => Action.toggleMaximize(target),
             .toggle_fullscreen => Action.toggleFullscreen(target),
             .toggle_quick_terminal => return Action.toggleQuickTerminal(self),
+            .toggle_background_opacity => return Action.toggleBackgroundOpacity(target),
             .toggle_tab_overview => return Action.toggleTabOverview(target),
             .toggle_window_decorations => return Action.toggleWindowDecorations(target),
             .toggle_command_palette => return Action.toggleCommandPalette(target),
@@ -813,7 +826,6 @@ pub const Application = extern struct {
             .close_all_windows,
             .float_window,
             .toggle_visibility,
-            .toggle_background_opacity,
             .render_inspector,
             .renderer_health,
             .color_change,
@@ -999,7 +1011,7 @@ pub const Application = extern struct {
             \\
         );
 
-        switch (window_theme) {
+        if (priv.window_theme_override == .config) switch (window_theme) {
             .ghostty => try writer.print(
                 \\:root {{
                 \\  --ghostty-fg: rgb({d},{d},{d});
@@ -1034,7 +1046,7 @@ pub const Application = extern struct {
                 headerbar_background.b,
             }),
             else => {},
-        }
+        };
 
         const unfocused_fill: CoreConfig.Color = config.@"unfocused-split-fill" orelse config.background;
 
@@ -1403,19 +1415,8 @@ pub const Application = extern struct {
         const config = priv.config.get();
 
         // Setup our initial light/dark
+        self.syncStyleManager(config);
         const style = self.as(adw.Application).getStyleManager();
-        style.setColorScheme(switch (config.@"window-theme") {
-            .auto, .ghostty => auto: {
-                const lum = config.background.toTerminalRGB().perceivedLuminance();
-                break :auto if (lum > 0.5)
-                    .prefer_light
-                else
-                    .prefer_dark;
-            },
-            .system => .prefer_light,
-            .dark => .force_dark,
-            .light => .force_light,
-        });
 
         // Setup color change notifications
         _ = gobject.Object.signals.notify.connect(
@@ -1430,6 +1431,42 @@ pub const Application = extern struct {
         // if our current theme matches what libghostty has so its safe to
         // call.
         handleStyleManagerDark(style, undefined, self);
+    }
+
+    fn syncStyleManager(self: *Self, config: *const CoreConfig) void {
+        self.as(adw.Application).getStyleManager().setColorScheme(
+            colorScheme(self.private().window_theme_override, config),
+        );
+    }
+
+    fn colorScheme(
+        override: apprt.action.WindowTheme,
+        config: *const CoreConfig,
+    ) adw.ColorScheme {
+        return switch (override) {
+            .config => switch (config.@"window-theme") {
+                .auto, .ghostty => auto: {
+                    // A conditional theme's background follows the scheme,
+                    // so deriving the scheme from it can recurse forever
+                    // through the soft reload a scheme change triggers.
+                    if (config._conditional_set.contains(.theme)) {
+                        break :auto .prefer_light;
+                    }
+
+                    const lum = config.background.toTerminalRGB().perceivedLuminance();
+                    break :auto if (lum > 0.5)
+                        .prefer_light
+                    else
+                        .prefer_dark;
+                },
+                .system => .prefer_light,
+                .dark => .force_dark,
+                .light => .force_light,
+            },
+            .system => .prefer_light,
+            .light => .force_light,
+            .dark => .force_dark,
+        };
     }
 
     /// Setup signal handlers
@@ -1987,18 +2024,16 @@ pub const Application = extern struct {
             return;
         }
 
-        // Convert the u64 to a core surface by using it as a surface ID.
         // A value of zero means that there was no target surface for the
         // notification so we don't focus any surface.
         const surface_id = parameter.getUint64();
         if (surface_id == 0) return;
-        const surface = self.core().findSurfaceByID(surface_id) orelse return;
 
         _ = self.core().mailbox.push(
             global.io(),
             .{
                 .surface_message = .{
-                    .surface = surface,
+                    .surface_id = surface_id,
                     .message = .present_surface,
                 },
             },
@@ -2230,7 +2265,10 @@ const Action = struct {
 
         switch (target) {
             .surface => |core| core.rt_surface.surface.setConfig(config_obj),
-            .app => self.setConfig(config_obj),
+            .app => {
+                self.setConfig(config_obj);
+                self.syncStyleManager(new_config);
+            },
         }
     }
 
@@ -2783,6 +2821,24 @@ const Action = struct {
         }
     }
 
+    pub fn setWindowTheme(
+        self: *Application,
+        theme: apprt.action.WindowTheme,
+    ) void {
+        const priv = self.private();
+        priv.window_theme_override = theme;
+        self.syncStyleManager(priv.config.get());
+
+        // The style manager only notifies on an effective scheme change, so
+        // the runtime CSS must be reloaded directly.
+        self.loadRuntimeCss() catch |err| switch (err) {
+            error.WriteFailed, error.OutOfMemory => log.warn(
+                "out of memory loading runtime CSS, no runtime CSS applied",
+                .{},
+            ),
+        };
+    }
+
     /// Reload the configuration for the application and propagate it
     /// across the entire application and all terminals.
     pub fn reloadConfig(
@@ -2829,7 +2885,7 @@ const Action = struct {
     pub fn render(target: apprt.Target) void {
         switch (target) {
             .app => {},
-            .surface => |v| v.rt_surface.surface.redraw(),
+            .surface => |v| v.rt_surface.surface.framePushed(),
         }
     }
 
@@ -3071,10 +3127,33 @@ const Action = struct {
         const win = gobject.ext.newInstance(Window, .{
             .application = self,
             .@"quick-terminal" = true,
+            // See `Window.new`.
+            .@"accessible-role" = gtk.AccessibleRole.window,
         });
         assert(win.isQuickTerminal());
         initAndShowWindow(self, win, null, .none);
         return true;
+    }
+
+    pub fn toggleBackgroundOpacity(target: apprt.Target) bool {
+        switch (target) {
+            .app => {
+                log.warn("toggle_background_opacity to app is unexpected", .{});
+                return false;
+            },
+            .surface => |core| {
+                const surface = core.rt_surface.surface;
+                const window = ext.getAncestor(
+                    Window,
+                    surface.as(gtk.Widget),
+                ) orelse {
+                    log.warn("surface is not in a window, ignoring toggle_background_opacity", .{});
+                    return false;
+                };
+                window.toggleBackgroundOpacity();
+                return true;
+            },
+        }
     }
 
     pub fn toggleSplitZoom(target: apprt.Target) bool {
@@ -3320,4 +3399,36 @@ fn findActiveWindow(data: ?*const anyopaque, _: ?*const anyopaque) callconv(.c) 
     // but we want to return 0 to indicate equality.
     // Abusing integers to be enums and booleans is a terrible idea, C.
     return if (window.isActive() != 0) 0 else -1;
+}
+
+test "colorScheme" {
+    const testing = std.testing;
+    const alloc = testing.allocator;
+    var config: CoreConfig = try .default(alloc);
+    defer config.deinit();
+
+    const white: CoreConfig.Color = .{ .r = 0xFF, .g = 0xFF, .b = 0xFF };
+    const black: CoreConfig.Color = .{ .r = 0x00, .g = 0x00, .b = 0x00 };
+
+    for ([_]CoreConfig.WindowTheme{ .auto, .ghostty }) |theme| {
+        config.@"window-theme" = theme;
+        config._conditional_set = .{};
+
+        config.background = white;
+        try testing.expectEqual(.prefer_light, Application.colorScheme(.config, &config));
+        config.background = black;
+        try testing.expectEqual(.prefer_dark, Application.colorScheme(.config, &config));
+
+        // The scheme must not depend on a background that depends on the scheme.
+        config._conditional_set.insert(.theme);
+        config.background = white;
+        try testing.expectEqual(.prefer_light, Application.colorScheme(.config, &config));
+        config.background = black;
+        try testing.expectEqual(.prefer_light, Application.colorScheme(.config, &config));
+    }
+
+    config.@"window-theme" = .light;
+    try testing.expectEqual(.force_light, Application.colorScheme(.config, &config));
+    try testing.expectEqual(.force_dark, Application.colorScheme(.dark, &config));
+    try testing.expectEqual(.prefer_light, Application.colorScheme(.system, &config));
 }
