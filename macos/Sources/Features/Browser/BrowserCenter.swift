@@ -99,6 +99,14 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
               let window = event.window, window.isKeyWindow,
               let responder = window.firstResponder as? NSView else { return false }
 
+        // ⌘R reloads the page, ⌘⇧R reloads it bypassing the cache, as in
+        // a browser. Only when the page or its address field has the
+        // keyboard: elsewhere ⌘⇧R stays Review Changes.
+        if key == "r", let page = focusedPage(responder) {
+            page.run(mods == [.command, .shift] ? .hardReload : .reload)
+            return true
+        }
+
         // A page (or its docked DevTools) has the keyboard.
         var view: NSView? = responder
         while let current = view {
@@ -136,6 +144,22 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         default: return false
         }
         return NSApp.sendAction(action, to: text, from: nil)
+    }
+
+    /// The page whose content or address field has the keyboard. Not
+    /// docked DevTools: Chromium handles keys there.
+    @MainActor
+    private static func focusedPage(_ responder: NSView) -> BrowserPage? {
+        var view: NSView? = responder
+        while let current = view {
+            if let container = current as? BrowserContainerView {
+                guard let page = container.page, container === page.container else { return nil }
+                return page
+            }
+            view = current.superview
+        }
+        guard let text = responder as? NSTextView, text.isFieldEditor, let window = text.window else { return nil }
+        return shared.allPages.first { $0.addressFocused && $0.container.window === window }
     }
 
     /// Whether a field editor is editing a browser's address field.
@@ -552,6 +576,10 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         let submenu = NSMenu(title: "Browser Options")
         let address = NSMenuItem(title: "Go to Address…", action: #selector(focusAddress(_:)), keyEquivalent: "")
         address.target = self
+        let reload = NSMenuItem(title: "Reload Page", action: #selector(reloadPage(_:)), keyEquivalent: "")
+        reload.target = self
+        let hardReload = NSMenuItem(title: "Reload Ignoring Cache", action: #selector(hardReloadPage(_:)), keyEquivalent: "")
+        hardReload.target = self
         let devTools = NSMenuItem(title: "DevTools", action: #selector(openDevTools(_:)), keyEquivalent: "i")
         devTools.keyEquivalentModifierMask = [.command, .option]
         devTools.target = self
@@ -561,7 +589,7 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         agents.target = self
         let profile = NSMenuItem(title: "Show Browser Profile in Finder", action: #selector(showProfile(_:)), keyEquivalent: "")
         profile.target = self
-        [address, devTools, .separator(), links, agents, .separator(), profile].forEach(submenu.addItem)
+        [address, reload, hardReload, devTools, .separator(), links, agents, .separator(), profile].forEach(submenu.addItem)
         options.submenu = submenu
 
         // After Review Changes (⌘⇧R), if it's there.
@@ -612,6 +640,16 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     }
 
     @MainActor
+    @objc private func reloadPage(_ sender: Any?) {
+        menuPage?.run(.reload)
+    }
+
+    @MainActor
+    @objc private func hardReloadPage(_ sender: Any?) {
+        menuPage?.run(.hardReload)
+    }
+
+    @MainActor
     @objc private func openDevTools(_ sender: Any?) {
         menuPage?.toggleDevTools()
     }
@@ -640,7 +678,7 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         case #selector(toggleLocalLinks(_:)):
             menuItem.state = opensLocalLinks ? .on : .off
             return BrowserEngine.isInstalled
-        case #selector(openDevTools(_:)):
+        case #selector(openDevTools(_:)), #selector(reloadPage(_:)), #selector(hardReloadPage(_:)):
             return self.menuPage != nil
         case #selector(focusAddress(_:)):
             return BrowserEngine.isInstalled && self.menuController != nil

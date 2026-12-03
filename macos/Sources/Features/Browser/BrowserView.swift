@@ -62,7 +62,7 @@ struct BrowserView: View {
             if page.isLoading {
                 BrowserButton(symbol: "xmark", help: "Stop") { page.run(.stop) }
             } else {
-                BrowserButton(symbol: "arrow.clockwise", help: "Reload (⇧-click to bypass the cache)") {
+                BrowserButton(symbol: "arrow.clockwise", help: "Reload (⌘R) · ⇧-click or ⌘⇧R to bypass the cache") {
                     page.run(NSEvent.modifierFlags.contains(.shift) ? .hardReload : .reload)
                 }
             }
