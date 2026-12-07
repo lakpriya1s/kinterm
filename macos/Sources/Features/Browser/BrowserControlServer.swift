@@ -15,6 +15,15 @@ import GhosttyKit
 /// "active": true | false}` around an agent's tool calls, which shows its
 /// cursor on the page.
 ///
+/// `{"cmd": "device", …}` shows the page as a phone, tablet or screen size
+/// (see BrowserDevice): `"device": "iphone-16"` or a size like
+/// `"390x844x3,mobile,touch"`, or `"off"`; any of `"width"`, `"height"`,
+/// `"scale"`, `"mobile"`, `"touch"`, `"landscape"`, `"userAgent"` on top;
+/// `"rotate": true`; `"list": true` for the presets; `"reload": false` to
+/// keep the page from reloading for a new user agent. With none of these,
+/// it says which device is on. Replies with `"device"` (null for none) and
+/// `"text"`, a line for people.
+///
 /// Each may say which terminal it's from, `"surface": "<KINTERM_SURFACE_ID>"`:
 /// then it acts on that terminal's tab's browser and no other, so an agent
 /// in one tab never gets another tab's page. Without it (a shell outside
@@ -173,18 +182,37 @@ final class BrowserControlServer {
             return reply
         }
 
+        /// The caller's browser, opened (and Chromium started) if need be.
+        func openingPage() -> Result<BrowserPage, ControlError> {
+            guard BrowserEngine.isInstalled else {
+                return .failure(ControlError(BrowserEngine.Failure.notInstalled.localizedDescription))
+            }
+            if case .failure(let failure) = BrowserEngine.start() {
+                return .failure(ControlError(failure.localizedDescription))
+            }
+            BrowserEngine.recover()
+            guard let page = page(opening: true) else { return .failure(ControlError("Open a KinTerm window first.")) }
+            return .success(page)
+        }
+
         let command = request["cmd"] as? String ?? "status"
         switch command {
         case "status":
             reply["running"] = BrowserEngine.isRunning
             if let responding = BrowserEngine.isResponding { reply["responding"] = responding }
-            reply["pages"] = center.allPages.map { ["url": $0.url, "title": $0.title] }
+            reply["pages"] = center.allPages.map { page -> [String: Any] in
+                ["url": page.url, "title": page.title, "device": page.device?.json ?? NSNull()]
+            }
+
+        case "device":
+            return device(request, reply: reply, page: page, opening: openingPage)
 
         case "open", "start":
-            guard BrowserEngine.isInstalled else { return fail(BrowserEngine.Failure.notInstalled.localizedDescription) }
-            if case .failure(let failure) = BrowserEngine.start() { return fail(failure.localizedDescription) }
-            BrowserEngine.recover()
-            guard let page = page(opening: true) else { return fail("Open a KinTerm window first.") }
+            let page: BrowserPage
+            switch openingPage() {
+            case .success(let opened): page = opened
+            case .failure(let error): return fail(error.message)
+            }
             reply["url"] = page.url
             // Null while the page is still opening; ask again.
             reply["target"] = page.targetID ?? NSNull()
@@ -228,6 +256,120 @@ final class BrowserControlServer {
             return fail("Unknown command \(command).")
         }
 
+        reply["ok"] = true
+        return reply
+    }
+
+    struct ControlError: Error {
+        let message: String
+        init(_ message: String) { self.message = message }
+    }
+
+    /// `{"cmd": "device", …}`: see the type's comment.
+    @MainActor
+    private static func device(
+        _ request: [String: Any], reply: [String: Any],
+        page: (Bool) -> BrowserPage?, opening: () -> Result<BrowserPage, ControlError>
+    ) -> [String: Any] {
+        var reply = reply
+        func fail(_ message: String) -> [String: Any] {
+            reply["ok"] = false
+            reply["error"] = message
+            return reply
+        }
+        func describe(_ device: BrowserDevice?) {
+            reply["device"] = device?.json ?? NSNull()
+            reply["text"] = device.map { "Device: \($0.summary)" } ?? "No device: the page fills the browser."
+        }
+
+        if request["list"] as? Bool == true {
+            reply["presets"] = BrowserDevice.presets.map(\.json)
+            var text = BrowserDevice.presetTable
+            if let current = page(false) {
+                text += "\n\n" + (current.device.map { "Now: \($0.summary)" } ?? "Now: no device (the page fills the browser).")
+            }
+            reply["text"] = text
+            reply["ok"] = true
+            return reply
+        }
+
+        let spec = (request["device"] as? String) ?? (request["spec"] as? String)
+        let fields = ["width", "height", "scale", "mobile", "touch", "landscape", "userAgent"]
+        let rotate = request["rotate"] as? Bool == true
+        let changing = spec != nil || rotate || fields.contains { request[$0] != nil }
+
+        guard changing else {
+            guard let current = page(false) else { return fail("No browser is open. Run: kinterm-browser open") }
+            describe(current.device)
+            reply["url"] = current.url
+            reply["ok"] = true
+            return reply
+        }
+
+        let target: BrowserPage
+        switch opening() {
+        case .success(let opened): target = opened
+        case .failure(let error): return fail(error.message)
+        }
+        if !BrowserEngine.canRunDevToolsMethods {
+            return fail("This KinTerm's browser module is too old for devices. Run macos/Browser/build.sh and rebuild.")
+        }
+
+        // Sizes without a pixel ratio get the screen's, as the page has now.
+        let screenScale = Double(target.container.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        var device: BrowserDevice?
+        if let spec {
+            do {
+                device = try BrowserDevice.parse(spec, defaultScale: screenScale)
+            } catch {
+                return fail(error.localizedDescription)
+            }
+        } else {
+            device = target.device
+        }
+
+        // Fields on top: a size of your own, starting from the device named
+        // or the one on now.
+        if fields.contains(where: { request[$0] != nil }) {
+            var custom = device ?? BrowserDevice(
+                id: nil, name: "Custom", width: target.container.bounds.width > 0 ? Int(target.container.bounds.width) : 1280,
+                height: target.container.bounds.height > 0 ? Int(target.container.bounds.height) : 800,
+                scale: screenScale, mobile: false, touch: false)
+            func number(_ key: String) -> Double? {
+                (request[key] as? NSNumber)?.doubleValue ?? (request[key] as? String).flatMap(Double.init)
+            }
+            let width = number("width").map { Int($0.rounded()) }
+            let height = number("height").map { Int($0.rounded()) }
+            if let value = width, !(1...10000).contains(value) { return fail("width must be 1 to 10000.") }
+            if let value = height, !(1...10000).contains(value) { return fail("height must be 1 to 10000.") }
+            if let scale = number("scale"), !(scale > 0 && scale <= 10) { return fail("scale must be over 0, at most 10.") }
+            if width != nil || height != nil {
+                // Sizes are as the page sees them.
+                let viewWidth = width ?? custom.viewWidth
+                let viewHeight = height ?? custom.viewHeight
+                custom.width = custom.landscape ? viewHeight : viewWidth
+                custom.height = custom.landscape ? viewWidth : viewHeight
+                if custom.id != nil {
+                    custom.id = nil
+                    custom.name = "Custom"
+                }
+            }
+            if let scale = number("scale") { custom.scale = scale }
+            if let mobile = request["mobile"] as? Bool { custom.mobile = mobile }
+            if let touch = request["touch"] as? Bool { custom.touch = touch }
+            if let landscape = request["landscape"] as? Bool, landscape != custom.landscape { custom = custom.rotated }
+            if let agent = request["userAgent"] as? String { custom.customUserAgent = agent.isEmpty ? nil : agent }
+            device = custom
+        }
+
+        if rotate {
+            guard let current = device else { return fail("No device to rotate. Pick one first.") }
+            device = current.rotated
+        }
+
+        reply["reloaded"] = target.setDevice(device, reload: request["reload"] as? Bool ?? true)
+        describe(device)
+        reply["url"] = target.url
         reply["ok"] = true
         return reply
     }

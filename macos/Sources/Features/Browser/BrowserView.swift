@@ -118,6 +118,7 @@ struct BrowserView: View {
                 .help("Console errors: \(page.consoleErrors.last ?? "")\nClick for DevTools")
             }
 
+            BrowserDeviceControl(page: page)
             BrowserButton(
                 symbol: page.picking ? "scope" : "cursorarrow.rays",
                 help: page.picking
