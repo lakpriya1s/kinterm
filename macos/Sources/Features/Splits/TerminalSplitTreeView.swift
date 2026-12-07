@@ -29,11 +29,16 @@ struct TerminalSplitTreeView: View {
     let tree: SplitTree<Ghostty.SurfaceView>
     let action: (TerminalSplitOperation) -> Void
 
+    /// A small × in each pane's top right corner, shown while the pointer
+    /// is over the pane. Off in the grid, whose tiles have their own.
+    var closeButtons = true
+
     var body: some View {
         if let node = tree.zoomed ?? tree.root {
             TerminalSplitSubtreeView(
                 node: node,
                 isRoot: node == tree.root,
+                closeButtons: closeButtons,
                 action: action)
             // This is necessary because we can't rely on SwiftUI's implicit
             // structural identity to detect changes to this view. Due to
@@ -49,12 +54,18 @@ private struct TerminalSplitSubtreeView: View {
 
     let node: SplitTree<Ghostty.SurfaceView>.Node
     var isRoot: Bool = false
+    let closeButtons: Bool
     let action: (TerminalSplitOperation) -> Void
 
     var body: some View {
         switch node {
         case .leaf(let leafView):
             TerminalSplitLeaf(surfaceView: leafView, isSplit: !isRoot, action: action)
+                .overlay(alignment: .topTrailing) {
+                    if closeButtons {
+                        TerminalPaneCloseButton(surfaceView: leafView)
+                    }
+                }
 
         case .split(let split):
             let splitViewDirection: SplitViewDirection = switch split.direction {
@@ -72,10 +83,10 @@ private struct TerminalSplitSubtreeView: View {
                 dividerColor: ghostty.config.splitDividerColor,
                 resizeIncrements: .init(width: 1, height: 1),
                 left: {
-                    TerminalSplitSubtreeView(node: split.left, action: action)
+                    TerminalSplitSubtreeView(node: split.left, closeButtons: closeButtons, action: action)
                 },
                 right: {
-                    TerminalSplitSubtreeView(node: split.right, action: action)
+                    TerminalSplitSubtreeView(node: split.right, closeButtons: closeButtons, action: action)
                 },
                 onEqualize: {
                     guard let surface = node.leftmostLeaf().surface else { return }
@@ -83,6 +94,45 @@ private struct TerminalSplitSubtreeView: View {
                 }
             )
         }
+    }
+}
+
+/// The × in a pane's top right corner: closes the pane like ⌘W does,
+/// asking first if something is still running. The last pane closes the
+/// tab. Shown while the pointer is over the pane; hidden while typing
+/// hides the pointer, and while the find bar is open.
+private struct TerminalPaneCloseButton: View {
+    @EnvironmentObject var ghostty: Ghostty.App
+    @ObservedObject var surfaceView: Ghostty.SurfaceView
+
+    @State private var hovering = false
+
+    private var visible: Bool {
+        // The find bar starts in this corner.
+        guard surfaceView.searchState == nil else { return false }
+        return hovering || (surfaceView.mouseLocationInSurface != nil && surfaceView.cursorVisible)
+    }
+
+    var body: some View {
+        Button {
+            guard let surface = surfaceView.surface else { return }
+            ghostty.requestClose(surface: surface)
+        } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundColor(.primary.opacity(hovering ? 0.9 : 0.55))
+                .frame(width: 16, height: 16)
+                .background(Circle().fill(Color.primary.opacity(hovering ? 0.2 : 0.08)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Close (⌘W)")
+        .accessibilityLabel("Close Terminal")
+        .padding(6)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .animation(.easeOut(duration: 0.12), value: visible)
     }
 }
 
