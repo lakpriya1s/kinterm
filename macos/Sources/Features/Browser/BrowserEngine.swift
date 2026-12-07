@@ -21,6 +21,7 @@ enum BrowserEngine {
     private typealias HandleFn = @convention(c) (UnsafeMutableRawPointer) -> Void
     private typealias VoidFn = @convention(c) () -> Void
     private typealias SecondsFn = @convention(c) () -> Double
+    private typealias DevToolsFn = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>, UnsafePointer<CChar>?) -> Int32
 
     private struct API {
         let initialize: InitializeFn
@@ -38,6 +39,8 @@ enum BrowserEngine {
         /// Missing from a module older than this KinTerm.
         let stalledSeconds: SecondsFn?
         let recover: VoidFn?
+        /// Missing from a module older than this KinTerm.
+        let devTools: DevToolsFn?
     }
 
     enum Command: Int32 { case back = 0, forward, reload, stop, hardReload }
@@ -152,7 +155,8 @@ enum BrowserEngine {
             setFocus: setFocus, showDevTools: showDevTools, execute: execute, closeDevTools: closeDevTools,
             edit: symbol("kt_browser_edit", HandleIntFn.self), close: close, shutdown: shutdown,
             stalledSeconds: symbol("kt_browser_stalled_seconds", SecondsFn.self),
-            recover: symbol("kt_browser_recover", VoidFn.self))
+            recover: symbol("kt_browser_recover", VoidFn.self),
+            devTools: symbol("kt_browser_devtools", DevToolsFn.self))
         isRunning = true
 
         // Chromium's processes end with KinTerm.
@@ -198,6 +202,21 @@ enum BrowserEngine {
 
     static func edit(_ handle: UnsafeMutableRawPointer, _ command: Edit) {
         api?.edit?(handle, command.rawValue)
+    }
+
+    /// Whether the module can run DevTools Protocol methods (device
+    /// emulation needs it).
+    static var canRunDevToolsMethods: Bool { api?.devTools != nil }
+
+    /// Run a DevTools Protocol method on the page in KinTerm's own session.
+    /// False if the page isn't ready for it yet.
+    @discardableResult
+    static func devTools(_ handle: UnsafeMutableRawPointer, _ method: String, _ params: [String: Any]? = nil) -> Bool {
+        guard let run = api?.devTools else { return false }
+        guard let params else { return run(handle, method, nil) != 0 }
+        guard let data = try? JSONSerialization.data(withJSONObject: params),
+              let json = String(data: data, encoding: .utf8) else { return false }
+        return run(handle, method, json) != 0
     }
 
     static func closeDevTools(_ handle: UnsafeMutableRawPointer) {

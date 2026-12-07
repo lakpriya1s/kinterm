@@ -4,6 +4,8 @@
 #   kinterm-browser open [url]   open the browser (and a page): 3000, localhost:5173, example.com
 #   kinterm-browser reload|back|forward|devtools|close
 #   kinterm-browser window       move the browser into its own window, or back
+#   kinterm-browser device [d]   show the page as a phone, tablet or screen size: iphone-16,
+#                                390x844x3,mobile,touch, rotate, off; list for the presets
 #   kinterm-browser status       what's open, as JSON
 #   kinterm-browser port         the Chrome DevTools Protocol port (127.0.0.1)
 #   kinterm-browser mcp          MCP server for agents (Chrome DevTools MCP on this browser)
@@ -30,7 +32,7 @@ fi
 export KINTERM_BROWSER_SOCKET
 
 usage() {
-  sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 request() {
@@ -84,6 +86,27 @@ case "$command" in
     ;;
   reload | back | forward | devtools | close | window)
     run "{\"cmd\":\"$command\"}"
+    ;;
+  device)
+    case "${1:-}" in
+      "") body='{"cmd":"device"}' ;;
+      list | ls) body='{"cmd":"device","list":true}' ;;
+      rotate) body='{"cmd":"device","rotate":true}' ;;
+      *) body="{\"cmd\":\"device\",\"device\":$(json_string "$*")}" ;;
+    esac
+    reply=$(request "$body")
+    # The reply's text, read with JavaScript for Automation: it's on every Mac.
+    text=$(osascript -l JavaScript -e 'function run(argv) {
+      const reply = JSON.parse(argv[0]);
+      return (reply.ok ? "" : "error:") + (reply.ok ? reply.text || "" : reply.error || "no reply from KinTerm");
+    }' "$reply" 2>/dev/null || echo "error:no reply from KinTerm")
+    case "$text" in
+      error:*)
+        echo "kinterm-browser: ${text#error:}" >&2
+        exit 1
+        ;;
+    esac
+    printf '%s\n' "$text"
     ;;
   status)
     request '{"cmd":"status"}'

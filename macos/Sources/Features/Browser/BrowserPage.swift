@@ -60,6 +60,23 @@ final class BrowserPage: ObservableObject {
     @Published private(set) var capturingArea = false
     private var areaNonce: String?
 
+    /// The phone, tablet or screen size the page is shown as, or nil to
+    /// fill the browser. See BrowserDevice.
+    @Published private(set) var device: BrowserDevice?
+
+    /// How much the device is scaled down to fit the browser (1: not at
+    /// all). See BrowserContainerView.device.
+    @Published private(set) var deviceFit: CGFloat = 1
+
+    /// Whether the device is on the current Chromium browser. It isn't until
+    /// DevTools answers, just after the browser is made.
+    private var deviceApplied = false
+
+    /// Where a new browser goes once the device is on it. With a device of
+    /// its own user agent a new browser starts blank, so the page's first
+    /// request doesn't go out with Chromium's.
+    private var urlAfterDevice: String?
+
     private var handle: UnsafeMutableRawPointer?
     private var closed = false
 
@@ -87,7 +104,10 @@ final class BrowserPage: ObservableObject {
             problem = failure.localizedDescription
         case .success:
             let context = Unmanaged.passUnretained(self).toOpaque()
-            handle = BrowserEngine.create(in: container, url: url, events: browserPageEvent, context: context)
+            let blank = device?.userAgent != nil && BrowserEngine.canRunDevToolsMethods
+            urlAfterDevice = blank ? url : nil
+            handle = BrowserEngine.create(
+                in: container, url: blank ? "about:blank" : url, events: browserPageEvent, context: context)
             if handle == nil { problem = "The browser couldn't open a page." }
         }
     }
@@ -100,7 +120,16 @@ final class BrowserPage: ObservableObject {
         problem = nil
         consoleErrors = []
         BrowserCenter.shared.remember(url: target)
-        if let handle { BrowserEngine.navigate(handle, to: target) } else { containerMovedToWindow(container) }
+        if let handle {
+            if urlAfterDevice != nil {
+                // Still waiting for the device: go there once it's on.
+                urlAfterDevice = target
+            } else {
+                BrowserEngine.navigate(handle, to: target)
+            }
+        } else {
+            containerMovedToWindow(container)
+        }
     }
 
     func run(_ command: BrowserEngine.Command) {
@@ -202,6 +231,7 @@ final class BrowserPage: ObservableObject {
         if let handle { BrowserEngine.close(handle) }
         handle = nil
         targetID = nil
+        deviceApplied = false
         stopPicking()
         if docked { devTools = .docked }
     }
@@ -290,6 +320,63 @@ final class BrowserPage: ObservableObject {
         BrowserEngine.edit(handle, command)
     }
 
+    // MARK: Devices
+
+    /// Show the page as a phone, tablet or screen size, or (nil) fill the
+    /// browser again. A different user agent reaches the server only with
+    /// the next request, so the page reloads for one unless `reload` is
+    /// false.
+    /// Returns whether it reloaded.
+    @discardableResult
+    func setDevice(_ newDevice: BrowserDevice?, reload: Bool = true) -> Bool {
+        let oldAgent = device?.userAgent
+        device = newDevice
+        container.device = newDevice.map { CGSize(width: $0.viewWidth, height: $0.viewHeight) }
+        deviceFit = container.deviceFit
+        applyDevice()
+        guard reload, handle != nil, newDevice?.userAgent != oldAgent else { return false }
+        reloadAfterDevice()
+        return true
+    }
+
+    /// Reload for a new user agent. Through the same DevTools session as
+    /// the device, so it reaches the page after the device does: a reload of
+    /// Chromium's own can overtake it, and the page then starts with the old
+    /// navigator.userAgent. A new browser waiting for its device loads its
+    /// page instead.
+    private func reloadAfterDevice() {
+        guard let handle else { return }
+        problem = nil
+        consoleErrors = []
+        if let pending = urlAfterDevice {
+            urlAfterDevice = nil
+            if !BrowserEngine.devTools(handle, "Page.navigate", ["url": pending]) { BrowserEngine.navigate(handle, to: pending) }
+            return
+        }
+        if !BrowserEngine.devTools(handle, "Page.reload") { run(.reload) }
+    }
+
+    /// Turn the device between portrait and landscape.
+    func rotateDevice() {
+        guard let device else { return }
+        setDevice(device.rotated, reload: false)
+    }
+
+    private func applyDevice() {
+        guard let handle else {
+            deviceApplied = false
+            return
+        }
+        deviceApplied = BrowserDevice.apply(device, fit: Double(container.deviceFit), to: handle)
+    }
+
+    /// The browser was resized: the device scaled to fit it anew.
+    fileprivate func containerFitChanged(_ fit: CGFloat) {
+        deviceFit = fit
+        guard let device, let handle, deviceApplied else { return }
+        BrowserDevice.applyMetrics(device, fit: Double(fit), to: handle)
+    }
+
     func toggleDevTools() {
         if devTools != nil { closeDevTools() } else { showDevTools() }
     }
@@ -317,7 +404,14 @@ final class BrowserPage: ObservableObject {
 
     fileprivate func handle(kind: Int32, value: String?, a: Int32, b: Int32) {
         switch kind {
+        case 0:
+            // A new Chromium browser (also after a move): the device again.
+            // DevTools may not take it yet; then it's tried as the page loads.
+            container.refit()
+            if device != nil { applyDevice() }
         case 1:
+            // The blank page a new browser starts on while its device goes on.
+            if urlAfterDevice != nil, value == "about:blank" { break }
             if let value, value != url {
                 url = value
                 BrowserCenter.shared.remember(url: value)
@@ -328,6 +422,23 @@ final class BrowserPage: ObservableObject {
             isLoading = a != 0
             canGoBack = b & 1 != 0
             canGoForward = b & 2 != 0
+            if !isLoading, let pending = urlAfterDevice, let handle {
+                // A new browser's blank page is up. The device again: put on
+                // as the browser was made, it can miss the page's renderer
+                // (navigator.userAgent stays Chromium's). Then the page; or,
+                // if DevTools won't take the device, the page without it.
+                applyDevice()
+                if deviceApplied {
+                    reloadAfterDevice()
+                } else {
+                    urlAfterDevice = nil
+                    BrowserEngine.navigate(handle, to: pending)
+                }
+            } else if device != nil, !deviceApplied, urlAfterDevice == nil {
+                applyDevice()
+                // The first request went out with Chromium's user agent.
+                if deviceApplied, device?.userAgent != nil { reloadAfterDevice() }
+            }
             if isLoading {
                 problem = nil
                 // A new document: the picker went with the old one.
@@ -340,6 +451,7 @@ final class BrowserPage: ObservableObject {
         case 4:
             handle = nil
             targetID = nil
+            deviceApplied = false
             stopPicking()
             devTools = nil
         case 7:
@@ -459,7 +571,72 @@ final class BrowserContainerView: NSView {
         fitChromium()
     }
 
+    /// Lay Chromium's view out again, as for a new browser.
+    func refit() {
+        fitChromium()
+    }
+
+    // MARK: Devices
+
+    /// The viewport of the device the page is shown as, in CSS pixels; nil
+    /// to fill this view. Chromium's view is then the device's size, centred
+    /// at the top, and scaled down when that doesn't fit: Chromium draws the
+    /// page smaller (setDeviceMetricsOverride's scale) while the page, its
+    /// layout and screenshots keep the device's full size.
+    var device: CGSize? {
+        didSet {
+            guard device != oldValue else { return }
+            fitChromium()
+        }
+    }
+
+    /// How much the device is scaled down to fit (1: not at all).
+    private(set) var deviceFit: CGFloat = 1
+
+    /// Room around a device, so it reads as one.
+    private static let deviceMargin: CGFloat = 12
+
+    /// The outline around a device's view, under Chromium's.
+    private lazy var bezel: CALayer = {
+        let bezel = CALayer()
+        bezel.borderWidth = 1
+        bezel.borderColor = NSColor(calibratedWhite: 1, alpha: 0.16).cgColor
+        bezel.cornerRadius = 4
+        bezel.shadowColor = NSColor.black.cgColor
+        bezel.shadowOpacity = 0.45
+        bezel.shadowRadius = 10
+        bezel.shadowOffset = CGSize(width: 0, height: -2)
+        bezel.isHidden = true
+        layer?.insertSublayer(bezel, at: 0)
+        return bezel
+    }()
+
+    /// Where Chromium's view goes, and how much it's scaled down.
+    private func chromiumLayout() -> (frame: NSRect, fit: CGFloat) {
+        guard let device, device.width > 0, device.height > 0 else { return (bounds, 1) }
+        let margin = Self.deviceMargin
+        let room = NSSize(width: max(1, bounds.width - margin * 2), height: max(1, bounds.height - margin * 2))
+        let fit = max(0.05, min(1, room.width / device.width, room.height / device.height))
+        let width = (device.width * fit).rounded(.down)
+        let height = (device.height * fit).rounded(.down)
+        let x = ((bounds.width - width) / 2).rounded(.down)
+        let y = isFlipped ? margin : bounds.height - margin - height
+        return (NSRect(x: x, y: y, width: width, height: height), fit)
+    }
+
     private func fitChromium() {
-        for view in subviews where view.frame != bounds { view.frame = bounds }
+        let (frame, fit) = chromiumLayout()
+        for view in subviews where view.frame != frame { view.frame = frame }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        bezel.isHidden = device == nil
+        bezel.frame = frame.insetBy(dx: -1, dy: -1)
+        CATransaction.commit()
+
+        if abs(fit - deviceFit) > 0.0005 {
+            deviceFit = fit
+            if let page, page.container === self { page.containerFitChanged(fit) }
+        }
     }
 }

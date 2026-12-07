@@ -390,6 +390,22 @@ class KTClient : public CefClient,
 
   void Edit(int command) { RunEdit(browser_, command); }
 
+  // Run a DevTools Protocol method on the page, in KinTerm's own DevTools
+  // session: what it sets (device emulation, say) lasts across loads and
+  // isn't undone when an agent's connection comes or goes. params is a JSON
+  // object, or empty. False if the browser isn't there yet or DevTools
+  // didn't take it.
+  bool DevToolsMethod(const std::string& method, const std::string& params) {
+    if (!browser_) return false;
+    CefRefPtr<CefDictionaryValue> dictionary;
+    if (!params.empty()) {
+      CefRefPtr<CefValue> value = CefParseJSON(params, JSON_PARSER_RFC);
+      if (!value || value->GetType() != VTYPE_DICTIONARY) return false;
+      dictionary = value->GetDictionary();
+    }
+    return browser_->GetHost()->ExecuteDevToolsMethod(0, method, dictionary) != 0;
+  }
+
   // Ask for the page's DevTools target id, so agents can be given this
   // page and no other (see kinterm-browser-mcp.mjs). Right after the
   // browser is made DevTools may not answer yet; asked again after each
@@ -695,6 +711,17 @@ KT_EXPORT void kt_browser_edit(void* handle, int command) {
     client->Edit(command);
     ScheduleWork(0);
   }
+}
+
+// Run a DevTools Protocol method (params: a JSON object, or null) on the
+// page. Returns 1 if it was sent, 0 if the page isn't ready or it was
+// refused; the result isn't reported.
+KT_EXPORT int kt_browser_devtools(void* handle, const char* method, const char* params) {
+  auto* client = AsClient(handle);
+  if (!client || !method) return 0;
+  bool sent = client->DevToolsMethod(method, params ? params : "");
+  ScheduleWork(0);
+  return sent ? 1 : 0;
 }
 
 KT_EXPORT void kt_browser_close_devtools(void* handle) {

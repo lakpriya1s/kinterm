@@ -137,6 +137,8 @@ const ACTION_LABELS = {
   evaluate_script: "Running script",
   emulate: "Emulating",
   resize_page: "Resizing",
+  set_device: "Switching device",
+  list_devices: "Listing devices",
   list_console_messages: "Reading console",
   get_console_message: "Reading console",
   list_network_requests: "Checking network",
@@ -749,6 +751,141 @@ function startProxy() {
   });
 }
 
+// MARK: Devices
+//
+// KinTerm shows the page as a phone, tablet or screen size itself (see
+// BrowserDevice.swift): the browser draws the page at that size, with its
+// pixel ratio, user agent and touch, so the user sees what the agent sees,
+// and it stays until changed, whichever connection set it. These tools set
+// it, and Chrome DevTools MCP's own ways of changing the viewport
+// (resize_page, emulate's viewport) are sent here too instead of resizing a
+// window KinTerm doesn't have or changing the page behind the user's back.
+
+const DEVICE_SPEC_HELP =
+  "a preset's id or name from list_devices (iphone-16, pixel-8, ipad-mini, laptop…), " +
+  "or a size as '<width>x<height>[x<pixel ratio>][,mobile][,touch][,landscape]' (390x844x3,mobile,touch), " +
+  "or 'off' to fill the browser again";
+
+const DEVICE_TOOLS = [
+  {
+    name: "set_device",
+    description:
+      "Shows the page as a phone, tablet or screen size in KinTerm's browser, the way Chrome DevTools' device mode " +
+      "does: the page gets that viewport, devicePixelRatio, the device's user agent and touch input, and the user sees " +
+      "it at that size beside the terminal. It stays on, across navigations, until changed or turned off. The page " +
+      "reloads when the user agent changes. Screenshots, snapshots and clicks are then in the device's CSS pixels. " +
+      "Use it to check responsive layouts and mobile behaviour.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        device: { type: "string", description: `The device: ${DEVICE_SPEC_HELP}.` },
+        width: { type: "integer", minimum: 1, maximum: 10000, description: "Viewport width in CSS pixels, over the device's." },
+        height: { type: "integer", minimum: 1, maximum: 10000, description: "Viewport height in CSS pixels, over the device's." },
+        scale: { type: "number", exclusiveMinimum: 0, maximum: 10, description: "devicePixelRatio, over the device's." },
+        mobile: { type: "boolean", description: "Mobile: honours the viewport meta tag, overlay scrollbars." },
+        touch: { type: "boolean", description: "Touch: the page gets touch events, and maxTouchPoints > 0." },
+        landscape: { type: "boolean", description: "Turn the device to landscape (true) or portrait (false)." },
+        userAgent: { type: "string", description: "A user agent of your own, over the device's. Empty for the device's." },
+        reload: { type: "boolean", description: "Reload the page when the user agent changes, so the server sees it. Default true." },
+      },
+      additionalProperties: false,
+    },
+    annotations: { title: "Set device", readOnlyHint: false },
+  },
+  {
+    name: "list_devices",
+    description: "Lists the phones, tablets and screen sizes set_device knows, and the device on now.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { title: "List devices", readOnlyHint: true },
+  },
+];
+
+const DEVICE_TOOL_NAMES = new Set(DEVICE_TOOLS.map((tool) => tool.name));
+
+/** Adds the device tools to a tools/list reply, and says where the others' viewports go. */
+function addDeviceTools(result) {
+  const tools = result?.tools;
+  if (!Array.isArray(tools)) return;
+  for (const tool of tools) {
+    if (tool.name === "resize_page") {
+      tool.description =
+        "Shows the page at the given size in CSS pixels in KinTerm's browser (the user sees it at that size, " +
+        "scaled to fit); the same as set_device with width and height. set_device also does phones and tablets.";
+    }
+    if (tool.name === "emulate") {
+      const viewport = tool.inputSchema?.properties?.viewport;
+      if (viewport) {
+        viewport.description =
+          `Show the page as a device in KinTerm's browser, as set_device does: ${DEVICE_SPEC_HELP}. ` +
+          "It stays until changed: omitting it leaves the device as it is. A userAgent given with it goes with the device.";
+      }
+    }
+  }
+  for (const tool of DEVICE_TOOLS) {
+    if (!tools.some((existing) => existing.name === tool.name)) tools.push(structuredClone(tool));
+  }
+}
+
+/** Ask KinTerm to set (or report) the device; throws with its error. */
+async function deviceRequest(fields) {
+  const response = await ask({ cmd: "device", ...fields });
+  if (!response.ok) throw new Error(response.error || "KinTerm couldn't change the device.");
+  // A new user agent reloads the page; give it a moment before the next call looks.
+  if (response.reloaded) await sleep(700);
+  return response;
+}
+
+function deviceText(response) {
+  const lines = [response.text];
+  if (response.device) {
+    lines.push("Screenshots, snapshots and input are now in this device's CSS pixels.");
+    if (response.reloaded) lines.push("The page reloaded with the device's user agent.");
+  }
+  return lines.join("\n");
+}
+
+/** set_device and list_devices, answered here. */
+async function callDeviceTool(name, args) {
+  if (name === "list_devices") {
+    const response = await ask({ cmd: "device", list: true });
+    if (!response.ok) throw new Error(response.error || "KinTerm couldn't list devices.");
+    return response.text;
+  }
+  const fields = {};
+  for (const key of ["device", "width", "height", "scale", "mobile", "touch", "landscape", "userAgent", "reload"]) {
+    if (args?.[key] !== undefined && args[key] !== null) fields[key] = args[key];
+  }
+  return deviceText(await deviceRequest(fields));
+}
+
+/**
+ * resize_page and emulate's viewport, sent to KinTerm. Returns text for the
+ * agent and, for emulate, what's left of its arguments for Chrome DevTools
+ * MCP; null if the call isn't one of these.
+ */
+async function redirectViewport(name, args) {
+  if (name === "resize_page") {
+    // A plain browser of that size: whatever phone was on goes.
+    const width = Number(args?.width);
+    const height = Number(args?.height);
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+      throw new Error("resize_page needs a positive integer width and height.");
+    }
+    const response = await deviceRequest({ device: `${width}x${height}` });
+    return { text: deviceText(response), rest: null };
+  }
+  if (name === "emulate" && typeof args?.viewport === "string" && args.viewport.trim() !== "") {
+    const fields = { device: args.viewport };
+    if (typeof args.userAgent === "string" && args.userAgent !== "") fields.userAgent = args.userAgent;
+    const response = await deviceRequest(fields);
+    const rest = { ...args };
+    delete rest.viewport;
+    delete rest.userAgent;
+    return { text: deviceText(response), rest };
+  }
+  return null;
+}
+
 // MARK: The Chrome DevTools MCP child
 
 let child = null;
@@ -760,11 +897,14 @@ const INSTRUCTIONS =
   "snapshot, click and fill like a user, then read the console and network requests for errors. " +
   "From a shell, `kinterm-browser open URL` opens a page without these tools. " +
   "Every tool takes an optional `label`: give it 2-3 words saying what the step is for (\"Opening settings\"), " +
-  "and the user sees them under your cursor.";
+  "and the user sees them under your cursor. " +
+  "To check a page on a phone, tablet or another screen size, use set_device (list_devices lists them): the user " +
+  "sees the page at that size too. resize_page and emulate's viewport do the same.";
 
 let initializeMessage = null; // The client's, replayed when the child restarts.
 const hiddenIds = new Set(); // Replies to our replayed requests, not the client's.
 const toolListIds = new Set(); // The client's tools/list requests, whose replies get `label`.
+const prefaces = new Map(); // A tool call's id → text to put before Chrome DevTools MCP's reply.
 
 /** Adds the optional `label` argument to each tool in a tools/list reply. */
 function addLabelArgument(result) {
@@ -793,12 +933,22 @@ function startChild() {
       const message = JSON.parse(line);
       if (message.id !== undefined && hiddenIds.delete(message.id)) return;
       if (message.id !== undefined && toolListIds.delete(message.id) && message.result) {
+        addDeviceTools(message.result);
         addLabelArgument(message.result);
         process.stdout.write(JSON.stringify(message) + "\n");
         return;
       }
       if (message.id !== undefined && activeCalls.delete(message.id) && activeCalls.size === 0) {
         ask({ cmd: "agent", active: false, target: browser.target ?? undefined }).catch(() => {});
+      }
+      if (message.id !== undefined && prefaces.has(message.id)) {
+        const text = prefaces.get(message.id);
+        prefaces.delete(message.id);
+        if (Array.isArray(message.result?.content)) {
+          message.result.content.unshift({ type: "text", text });
+          process.stdout.write(JSON.stringify(message) + "\n");
+          return;
+        }
       }
       // Say what this browser is, ahead of DevTools' own instructions:
       // agents otherwise reach for whatever browser tool they know.
@@ -915,11 +1065,41 @@ async function handle(line) {
       label = cleanLabel(args[LABEL_ARGUMENT]);
       delete args[LABEL_ARGUMENT];
     }
-    setAgentAction(message.params?.name, label);
+    const name = message.params?.name;
+    setAgentAction(name, label);
     if (activeCalls.size === 0) ask({ cmd: "agent", active: true, target: browser.target ?? undefined }).catch(() => {});
     activeCalls.add(message.id);
+
+    // Devices are KinTerm's: answered here, or partly (emulate).
+    let redirected = null;
+    try {
+      if (DEVICE_TOOL_NAMES.has(name)) {
+        finishLocalCall(message.id, { content: [{ type: "text", text: await callDeviceTool(name, args) }] });
+        return;
+      }
+      redirected = await redirectViewport(name, args);
+    } catch (error) {
+      finishLocalCall(message.id, { content: [{ type: "text", text: String(error.message || error) }], isError: true });
+      return;
+    }
+    if (redirected && !redirected.rest) {
+      finishLocalCall(message.id, { content: [{ type: "text", text: redirected.text }] });
+      return;
+    }
+    if (redirected) {
+      message.params.arguments = redirected.rest;
+      prefaces.set(message.id, redirected.text);
+    }
   }
   send_(message);
+}
+
+/** Reply to a tool call answered here, and stop showing the agent at work if it was the last. */
+function finishLocalCall(id, result) {
+  reply(id, result);
+  if (activeCalls.delete(id) && activeCalls.size === 0) {
+    ask({ cmd: "agent", active: false, target: browser.target ?? undefined }).catch(() => {});
+  }
 }
 
 main();

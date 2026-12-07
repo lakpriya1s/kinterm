@@ -56,6 +56,22 @@ ask about it.
 After a UI change, check at least: the page loads, there are no new console
 errors, and the thing you changed works when clicked.
 
+To check a page on a phone, a tablet or another screen size, set the
+browser's device: the page gets that viewport, pixel ratio, user agent and
+touch, and the user sees it at that size beside the terminal. It stays on
+until changed, across navigations.
+
+```sh
+kinterm-browser device iphone-16              # or pixel-8, ipad-mini, laptop… (list)
+kinterm-browser device 390x844x3,mobile,touch # a size of your own
+kinterm-browser device rotate                 # portrait ↔ landscape
+kinterm-browser device off                    # fill the browser again
+```
+
+With the MCP tools: `set_device` and `list_devices`. `resize_page` and
+`emulate`'s viewport set the same device. Turn it off when you're done
+unless the user asked for it.
+
 ## Run long-lived things where the user can see them
 
 Start dev servers, watchers and long test runs in a small pane under your
