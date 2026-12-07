@@ -157,6 +157,9 @@ enum MarkdownRenderer {
         th { font-weight: 600; background: \(hex(ReviewColors.surface)); }
         tr:nth-child(2n) td { background: \(hex(ReviewColors.card)); }
         img { max-width: 100%; cursor: zoom-in; }
+        article svg { max-width: 100%; height: auto; cursor: zoom-in; }
+        .kt-mermaid { margin: 0 0 1em; text-align: center; overflow-x: auto; }
+        .kt-mermaid-error { margin: 0 0 4px; font-size: 12px; color: \(hex(ReviewColors.removedText)); }
         a img { cursor: pointer; }
         .kt-commented { box-shadow: -10px 0 0 -7px rgba(210, 153, 34, 0.9); }
         tr.kt-commented td { background: rgba(210, 153, 34, 0.14) !important; box-shadow: none; }

@@ -79,6 +79,13 @@ final class MarkdownViewerModel: ObservableObject {
     @Published var showsComments = false
     /// A picture on the page shown large.
     @Published var zoomedImage: MarkdownImage?
+    /// The page's zoom (⌘+, ⌘−, ⌘0), kept between files and launches.
+    @Published private(set) var pageZoom: CGFloat = {
+        let saved = UserDefaults.standard.double(forKey: "MarkdownViewerPageZoom")
+        return saved > 0 ? CGFloat(saved) : 1
+    }() {
+        didSet { UserDefaults.standard.set(Double(pageZoom), forKey: "MarkdownViewerPageZoom") }
+    }
     /// The tab whose agent the comments go to.
     weak var controller: BaseTerminalController?
 
@@ -381,4 +388,18 @@ final class MarkdownViewerModel: ObservableObject {
     }
 
     func anchorShown() { anchor = nil }
+
+    // MARK: Page zoom
+
+    private static let zoomSteps: [CGFloat] = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3]
+
+    func zoomIn() {
+        pageZoom = Self.zoomSteps.first { $0 > pageZoom + 0.001 } ?? pageZoom
+    }
+
+    func zoomOut() {
+        pageZoom = Self.zoomSteps.last { $0 < pageZoom - 0.001 } ?? pageZoom
+    }
+
+    func resetZoom() { pageZoom = 1 }
 }

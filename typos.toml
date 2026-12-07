@@ -14,6 +14,7 @@ extend-exclude = [
   "vendor/*",
   "pkg/*",
   "src/stb/*",
+  "macos/Sources/Features/Markdown Viewer/Mermaid/*",
   # "grey" color names are valid
   "src/terminal/res/rgb.txt",
   # Do not self-check

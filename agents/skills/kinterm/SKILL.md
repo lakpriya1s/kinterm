@@ -113,7 +113,9 @@ into the chat: `kinterm-ctl markdown docs/plan.md` (`markdown`, with
 `path`). It opens beside your terminal (a tile in Grid View) with the
 folder's other Markdown files listed, and reloads as you edit the file, so
 open it once and keep writing. Give a folder (`kinterm-ctl markdown docs`)
-to open the viewer on its Markdown files. The user can also open it with
+to open the viewer on its Markdown files. `mermaid` code blocks are drawn as
+diagrams, so draw flows and architecture that way instead of in ASCII; the
+user can click a diagram or picture to zoom it. The user can also open it with
 ⌘⇧M, or by ⌘-clicking a `.md` path you print.
 
 ## Split big work across agents
