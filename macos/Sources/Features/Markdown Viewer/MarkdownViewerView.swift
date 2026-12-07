@@ -60,6 +60,21 @@ struct MarkdownViewerView: View {
                 changesControl
             }
 
+            if abs(model.pageZoom - 1) > 0.001 {
+                Button { model.resetZoom() } label: {
+                    Text("\(Int((model.pageZoom * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundColor(ReviewColors.secondary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(ReviewColors.hovered))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("Page Zoom: click for Actual Size (⌘0)")
+                .padding(.trailing, 4)
+            }
+
             // A narrow pane can't fit every control: the file actions fold
             // into a menu first, then the mode switch drops its words, so
             // the toolbar never spills past the pane's edges.
@@ -356,6 +371,8 @@ struct MarkdownWebView: NSViewRepresentable {
         var markedComments: [ClosedRange<Int>] = []
         /// The picture right-clicked, for the menu about to open.
         var contextImage: MarkdownImage?
+        /// Whether a diagram (inline SVG or Mermaid) was right-clicked.
+        var contextDiagram = false
         var shownHTML = ""
         var shownFile: URL?
         var shownMode: MarkdownViewerModel.Mode?
@@ -381,6 +398,23 @@ struct MarkdownWebView: NSViewRepresentable {
 
         @MainActor
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // Diagrams first: they change the page's height, and so where a
+            // reload puts the reader back.
+            guard let html = model?.html, MarkdownMermaid.hasDiagrams(html), let mermaid = MarkdownMermaid.source else {
+                pageReady(webView)
+                return
+            }
+            webView.evaluateJavaScript(mermaid, in: nil, in: .defaultClient) { [weak self, weak webView] _ in
+                guard let webView else { return }
+                webView.callAsyncJavaScript(MarkdownMermaid.render, arguments: [:], in: nil, in: .defaultClient) { _ in
+                    MainActor.assumeIsolated { self?.pageReady(webView) }
+                }
+            }
+        }
+
+        /// The page is in and drawn: back to where the reader was.
+        @MainActor
+        private func pageReady(_ webView: WKWebView) {
             if let y = restoreY {
                 restoreY = nil
                 webView.evaluateJavaScript("window.scrollTo(0, \(y))")
@@ -411,7 +445,7 @@ struct MarkdownWebView: NSViewRepresentable {
                     if model.selection != nil { model.selection = nil }
                     return
                 }
-                let scale = webView?.magnification ?? 1
+                let scale = (webView?.magnification ?? 1) * (webView?.pageZoom ?? 1)
                 let start = (body["start"] as? NSNumber)?.intValue ?? 0
                 let end = (body["end"] as? NSNumber)?.intValue ?? 0
                 model.selection = MarkdownSelection(
@@ -425,6 +459,7 @@ struct MarkdownWebView: NSViewRepresentable {
                 if let image = Self.image(body) { model.zoomedImage = image }
             case "context":
                 contextImage = Self.image(body)
+                contextDiagram = (body["diagram"] as? Bool) ?? false
             default:
                 break
             }
@@ -454,12 +489,42 @@ struct MarkdownWebView: NSViewRepresentable {
                     })
                 }
             }
+            if contextDiagram {
+                contextDiagram = false
+                items.append(MarkdownMenuItem("Zoom Diagram", symbol: "plus.magnifyingglass") { [weak self] in
+                    self?.webView?.evaluateJavaScript(
+                        MarkdownPageScript.zoomContextDiagram, in: nil, in: .defaultClient) { _ in }
+                })
+            }
             if model?.selection != nil {
                 items.append(MarkdownMenuItem("Comment on Selection…", symbol: "text.bubble") { [weak self] in
                     self?.model?.startComment()
                 })
             }
+            items.append(MarkdownMenuItem("Zoom In (⌘+)", symbol: "plus.magnifyingglass") { [weak self] in
+                self?.model?.zoomIn()
+            })
+            items.append(MarkdownMenuItem("Zoom Out (⌘−)", symbol: "minus.magnifyingglass") { [weak self] in
+                self?.model?.zoomOut()
+            })
+            if let zoom = model?.pageZoom, abs(zoom - 1) > 0.001 {
+                items.append(MarkdownMenuItem("Actual Size (⌘0)", symbol: "1.magnifyingglass") { [weak self] in
+                    self?.model?.resetZoom()
+                })
+            }
             return items
+        }
+
+        /// ⌘+ (1), ⌘− (-1) or ⌘0 (0) on the page. Not while a picture is
+        /// shown large: its own zoom takes those keys.
+        func zoom(_ step: Int) -> Bool {
+            guard let model, model.zoomedImage == nil else { return false }
+            switch step {
+            case 1: model.zoomIn()
+            case -1: model.zoomOut()
+            default: model.resetZoom()
+            }
+            return true
         }
 
         func scroll(_ webView: WKWebView, to fragment: String) {
@@ -501,6 +566,10 @@ struct MarkdownWebView: NSViewRepresentable {
         view.extraMenuItems = { [weak coordinator = context.coordinator] in
             MainActor.assumeIsolated { coordinator?.menuItems() ?? [] }
         }
+        view.zoom = { [weak coordinator = context.coordinator] step in
+            MainActor.assumeIsolated { coordinator?.zoom(step) ?? false }
+        }
+        view.pageZoom = model.pageZoom
         context.coordinator.webView = view
         view.navigationDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground")
@@ -511,6 +580,7 @@ struct MarkdownWebView: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.model = model
+        if view.pageZoom != model.pageZoom { view.pageZoom = model.pageZoom }
         guard let file = model.current else { return }
         let sameFile = coordinator.shownFile == file && coordinator.shownMode == model.mode
         if model.html != coordinator.shownHTML || !sameFile {

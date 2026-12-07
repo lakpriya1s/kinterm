@@ -176,19 +176,75 @@ enum MarkdownPageScript {
         ticking = true;
         requestAnimationFrame(() => { ticking = false; report(); });
       }, { passive: true });
+      // A link to a picture file (often the picture itself) still zooms.
+      const linksElsewhere = (el) => {
+        const a = el.closest('a');
+        if (!a) return false;
+        const href = a.getAttribute('href') || '';
+        return !/\\.(png|jpe?g|gif|svg|webp|bmp|ico|avif|heic|tiff?)([?#].*)?$/i.test(href);
+      };
+      // A diagram drawn inline as SVG, as a picture of its own.
+      const svgSource = (svg) => {
+        const copy = svg.cloneNode(true);
+        const box = svg.getBoundingClientRect();
+        copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        copy.setAttribute('width', String(Math.round(box.width)));
+        copy.setAttribute('height', String(Math.round(box.height)));
+        copy.removeAttribute('style');
+        return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+      };
+      // The app draws SVG without its CSS (Mermaid's colors and text), so a
+      // diagram goes to it as a picture WebKit drew: sharp up to 4x.
+      const rasterize = async (svg) => {
+        const box = svg.getBoundingClientRect();
+        const source = svgSource(svg);
+        try {
+          const img = new Image();
+          await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = source; });
+          const scale = Math.min(4, 4096 / Math.max(box.width, box.height, 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(box.width * scale));
+          canvas.height = Math.max(1, Math.round(box.height * scale));
+          const g = canvas.getContext('2d');
+          g.fillStyle = getComputedStyle(document.body).backgroundColor;
+          g.fillRect(0, 0, canvas.width, canvas.height);
+          g.scale(scale, scale);
+          g.drawImage(img, 0, 0, box.width, box.height);
+          return canvas.toDataURL('image/png');
+        } catch (e) {
+          return source;
+        }
+      };
+      const svgAt = (target) => {
+        let svg = target.closest('svg');
+        while (svg && svg.parentElement && svg.parentElement.closest('svg')) svg = svg.parentElement.closest('svg');
+        return svg;
+      };
+      const svgTitle = (svg) => {
+        const title = svg.querySelector(':scope > title');
+        return title && title.textContent.trim() ? title.textContent.trim() : 'Diagram';
+      };
+      const zoomSvg = async (svg) => post({ type: 'image', src: await rasterize(svg), alt: svgTitle(svg) });
       const imageAt = (target) => {
-        const img = target && target.closest ? target.closest('img') : null;
-        return img ? { src: img.currentSrc || img.src, alt: img.alt || '', linked: !!img.closest('a') } : null;
+        if (!target || !target.closest) return null;
+        const img = target.closest('img');
+        if (img) return { src: img.currentSrc || img.src, alt: img.alt || '', linked: linksElsewhere(img) };
+        const svg = svgAt(target);
+        return svg ? { svg: svg, alt: svgTitle(svg), linked: linksElsewhere(svg) } : null;
       };
       document.addEventListener('click', (e) => {
         const img = imageAt(e.target);
         if (!img || img.linked || e.button !== 0) return;
         e.preventDefault();
+        if (img.svg) { zoomSvg(img.svg); return; }
         post({ type: 'image', src: img.src, alt: img.alt });
       }, true);
+      let contextSvg = null;
+      window.ktZoomContextDiagram = () => { if (contextSvg) zoomSvg(contextSvg); };
       document.addEventListener('contextmenu', (e) => {
         const img = imageAt(e.target);
-        post({ type: 'context', src: img ? img.src : '', alt: img ? img.alt : '' });
+        contextSvg = img && img.svg ? img.svg : null;
+        post({ type: 'context', src: img && !img.svg ? img.src : '', diagram: !!contextSvg, alt: img ? img.alt : '' });
       }, true);
       window.ktMarkComments = (ranges) => {
         document.querySelectorAll('.kt-commented').forEach((el) => el.classList.remove('kt-commented'));
@@ -200,6 +256,9 @@ enum MarkdownPageScript {
       };
     })();
     """
+
+    /// Zoom the diagram right-clicked last.
+    static let zoomContextDiagram = "window.ktZoomContextDiagram && window.ktZoomContextDiagram()"
 
     /// Mark the blocks that have comments.
     static func markComments(_ ranges: [ClosedRange<Int>]) -> String {
@@ -237,6 +296,25 @@ final class MarkdownScriptProxy: NSObject, WKScriptMessageHandler {
 final class MarkdownPageView: WKWebView {
     /// What to add to the menu about to open.
     var extraMenuItems: (() -> [NSMenuItem])?
+    /// The page zoom keys: 1 in, -1 out, 0 actual size. Whether it took them.
+    var zoom: ((Int) -> Bool)?
+
+    /// ⌘+, ⌘− and ⌘0 zoom the page while it has the keyboard, so the
+    /// terminal beside it keeps them for its font size.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.shift, .numericPad, .function])
+        if mods == .command, let zoom, let responder = window?.firstResponder as? NSView,
+           responder === self || responder.isDescendant(of: self) {
+            let step: Int? = switch event.charactersIgnoringModifiers {
+            case "=", "+": 1
+            case "-", "_": -1
+            case "0": 0
+            default: nil
+            }
+            if let step, zoom(step) { return true }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
