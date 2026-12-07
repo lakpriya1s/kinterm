@@ -133,7 +133,8 @@ private struct TerminalGridTile: View {
 
             TerminalSplitTreeView(
                 tree: controller.surfaceTree,
-                action: { controller.performSplitAction($0) })
+                action: { controller.performSplitAction($0) },
+                closeButtons: false)
                 .overlay {
                     // Dim the tiles without the keyboard, like unfocused splits.
                     if !isFocused, ghostty.config.unfocusedSplitOpacity > 0 {
