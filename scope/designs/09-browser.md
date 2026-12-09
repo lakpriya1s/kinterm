@@ -7,7 +7,7 @@ it. It's Chromium (CEF), so pages behave like they do in Chrome.
 - **Open:** View › Browser or `⌘⇧B`, or `kinterm-browser open 3000` in any
   KinTerm terminal. `⌘`-clicking a `localhost` link in a terminal opens it
   here too (View › Browser Options › Open Localhost Links Here).
-- **Where:** beside the terminal, one browser per tab (drag its edge to
+- **Where:** beside the terminal, one browser per terminal tab (drag its edge to
   resize). **In Grid View** it's one more tile in the grid, like the review
   tile; every agent stays on screen.
 - **Own window:** the window button in the toolbar (or the grid tile's
@@ -24,6 +24,73 @@ it. It's Chromium (CEF), so pages behave like they do in Chrome.
   Sources, Network, Performance, Memory, Application.
 - **Console errors** show as a red count in the toolbar; click it for
   DevTools.
+
+## Tabs
+
+Each browser has tabs of its own: the one beside a terminal, a grid tile,
+a browser window. They stay with it when it moves between them.
+
+- **The strip:** over the toolbar once there are two tabs (one tab looks
+  as before, with a `+` in the toolbar). Click to switch, × to close, drag
+  to reorder, `+` for a new one. Each shows the page's title; a spinner
+  while it loads, a warning while it has console errors. Right-click:
+  New Tab, Duplicate Tab, Reload Tab, Let Agents Use This Tab, Copy
+  Address, Open in Your Default Browser, Close Tab, Close Other Tabs.
+- **Keys,** while the page or its address field has the keyboard (as in
+  Safari and Chrome; elsewhere they stay the terminal's): `⌘T` a new tab
+  (blank, the keyboard in its address), `⌘W` closes the tab (the last
+  one closes the browser), `⌘⇧]` / `⌃Tab` the next tab, `⌘⇧[` / `⌃⇧Tab`
+  the one before.
+- **Links:** `target=_blank` and `window.open` from a click open a tab
+  in front, right after the tab they came from; `⌘`-click and
+  middle-click open one behind it, as in Chrome. The new page has no
+  `window.opener`. A `window.open` without a click opens in the same tab.
+  Closing a tab goes back to the one that opened it.
+- **⌘-clicked localhost links** from a terminal go to the tab already
+  showing that address, else a new tab.
+- **Tabs not in front** stay open, hidden: they keep their place and
+  state, and Chromium throttles them as it does background tabs. Each is
+  a page process of its own. Moving the browser (panel ↔ window) reopens
+  every tab at its address.
+- **In a grid,** the tile's header shows the tab in front; its DevTools
+  tile is that tab's.
+- **Agents** use one tab: the one in front when they start, and it stays
+  theirs while they work (until about three minutes after their last
+  browser call), so switching tabs doesn't change the page under them.
+  After that they follow the tab in front again, so "look at this page"
+  means the one you see. While they hold a tab other than the one in
+  front, it's marked with their cursor (blue while they work). Let Agents
+  Use This Tab keeps them on one until you choose again or it closes.
+- **CLI:** `kinterm-browser tab URL` opens a new tab in front, which the
+  agent then uses (so it doesn't navigate away from your page);
+  `tab next|prev|close|N`, `tabs` lists them (`>` in front, `*` the
+  agents'). `status` marks each page `front` and `agents`.
+
+## Downloads
+
+- **Where:** straight to the Downloads folder, as in Chrome, without
+  asking. A name that's taken gets ` (1)`, ` (2)`…; names are kept inside
+  the folder (no paths, no hidden files).
+- **The list** is the session's, from every browser, and isn't kept when
+  KinTerm quits (the files are in the Downloads folder).
+- **Toolbar:** no ⬇ button until something is downloaded this session.
+  Then it appears, and the list opens on its own in the browser a download
+  starts in. While files download, a ring around it shows how far they've
+  got.
+- **Menu:** View › Browser Options › Downloads (`⌥⌘L`) opens the list any
+  time, in the browser in front; with no browser open, the Downloads
+  folder in Finder.
+- **In the list:** each file's progress; cancel one that's under way,
+  show a finished one in Finder or open it (double-click), copy its
+  address. Clear takes the finished ones off the list; the files stay.
+  The Dock's Downloads stack bounces when one finishes.
+- **Several at once:** a page that starts more downloads without another
+  click (a "download all" button) gets a sheet first, as Chrome asks:
+  Allow or Block. Chromium remembers the answer for the site.
+- **How:** the module's `CefDownloadHandler` (without one, CEF's Alloy
+  style cancels every download) and `CefPermissionHandler` for the
+  multiple-downloads prompt. Progress reaches KinTerm as
+  `KT_EVENT_DOWNLOAD` (JSON); `kt_browser_cancel_download` cancels.
 
 ## Devices
 
@@ -71,7 +138,7 @@ DevTools' device mode does:
   browser: pages, clicks, typing, forms, screenshots, accessibility
   snapshots, console, network requests, performance traces, Lighthouse.
   Needs Node.js. Usage statistics and CrUX lookups are turned off.
-- **CLI:** `kinterm-browser open|reload|back|forward|devtools|window|device|close|status|port`
+- **CLI:** `kinterm-browser open|reload|back|forward|devtools|window|tab|tabs|device|close|status|port`
   is on every KinTerm terminal's PATH.
 - **Seeing what an agent does:** while an agent's tool call runs, the
   toolbar shows an **Agent** badge, KinTerm blue (`#5CA0FF`) glows in from
@@ -103,11 +170,14 @@ DevTools' device mode does:
   launch. Any program you run can reach it while the browser is open, as
   with Chrome's remote debugging.
 - The control socket can only be used by you (0600).
-- Links that would open new windows open in the same browser.
+- Links that would open new windows open as tabs of the same browser.
 
 ## Limits
 
 - Apple silicon only for now.
-- One page per browser; agents see every open KinTerm browser as a page.
+- An agent uses one tab of its terminal's browser at a time; it can't
+  open tabs through the MCP tools (`new_page`), only with `kinterm-browser
+  tab`.
+- Tabs aren't kept when KinTerm quits.
 - Chromium updates come with KinTerm updates: bump `CEF_VERSION` in
   `macos/Browser/build.sh`.

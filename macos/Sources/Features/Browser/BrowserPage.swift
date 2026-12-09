@@ -1,10 +1,19 @@
 import AppKit
 import Combine
 
-/// One browser: a Chromium view and what it's showing. Chromium only starts
-/// when the first page is put on screen.
+/// One browser tab: a Chromium view and what it's showing. Chromium only
+/// starts when the first page is put on screen.
 @MainActor
-final class BrowserPage: ObservableObject {
+final class BrowserPage: ObservableObject, Identifiable {
+    nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
+
+    /// The browser this is a tab of.
+    weak var tabs: BrowserTabs?
+
+    /// The tab whose link opened this one, while that tab stays in front:
+    /// more tabs it opens go after this one, as in Chrome.
+    weak var opener: BrowserPage?
+
     @Published private(set) var url: String
     @Published private(set) var title = ""
     @Published private(set) var isLoading = false
@@ -409,6 +418,12 @@ final class BrowserPage: ObservableObject {
             // DevTools may not take it yet; then it's tried as the page loads.
             container.refit()
             if device != nil { applyDevice() }
+            // Made in a tab not in front: Chromium learns its view is
+            // hidden only when that changes, and would run it as shown.
+            if container.isHidden {
+                container.isHidden = false
+                container.isHidden = true
+            }
         case 1:
             // The blank page a new browser starts on while its device goes on.
             if urlAfterDevice != nil, value == "about:blank" { break }
@@ -449,11 +464,14 @@ final class BrowserPage: ObservableObject {
                 if devTools == .docked, devToolsHandle == nil, devToolsURL == nil { findDevToolsTarget() }
             }
         case 4:
+            // The page closed itself (window.close()). One of several tabs
+            // goes; a browser's only tab stays, for Reload.
             handle = nil
             targetID = nil
             deviceApplied = false
             stopPicking()
             devTools = nil
+            if let tabs, tabs.pages.count > 1 { tabs.close(self) }
         case 7:
             // The DevTools window was closed.
             if a == 0, devTools == .window { devTools = nil }
@@ -468,9 +486,27 @@ final class BrowserPage: ObservableObject {
             targetID = value
         case 9:
             if let value { picked(value) }
+        case 10:
+            if let value, let download = BrowserDownload(json: value) {
+                BrowserCenter.shared.downloadChanged(download, from: self)
+            }
+        case 11:
+            // A link for a new tab: target=_blank, window.open, ⌘-click.
+            if let value, !closed, let tabs {
+                tabs.open(value, from: self, select: a != 0)
+            }
         default:
             break
         }
+    }
+
+    // MARK: Downloads
+
+    /// Stop a download this page started. The list is the session's, in
+    /// BrowserCenter.
+    func cancelDownload(id: UInt32) {
+        guard let handle else { return }
+        BrowserEngine.cancelDownload(handle, id: id)
     }
 
     // MARK: Addresses
