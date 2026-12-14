@@ -80,19 +80,27 @@ request() {
   case "${KINTERM_SURFACE_ID:-}" in
     "" | *[!0-9A-Fa-f-]*) die "run this in a KinTerm terminal (KINTERM_SURFACE_ID isn't set)." ;;
   esac
-  body=$(js 'const r = JSON.parse(argv[0]); r.surface = argv[1]; return JSON.stringify(r)' "$1" "$KINTERM_SURFACE_ID")
-  reply=$(printf '%s\n' "$body" | nc -U "$KINTERM_BROWSER_SOCKET") || true
+  # The id is only hex and dashes (checked above), so it goes in as text:
+  # starting osascript just for this cost a tenth of a second a call.
+  case "$1" in
+    "{}") body="{\"surface\":\"$KINTERM_SURFACE_ID\"}" ;;
+    "{"*) body="{\"surface\":\"$KINTERM_SURFACE_ID\",${1#\{}" ;;
+    *) die "internal: a request is a JSON object." ;;
+  esac
+  # -w: never hang on a KinTerm that keeps the connection open.
+  reply=$(printf '%s\n' "$body" | nc -U -w 30 "$KINTERM_BROWSER_SOCKET") || true
   [ -n "$reply" ] || die "no reply from KinTerm."
   printf '%s' "$reply"
 }
 
-# Send a request; fail with its error, or print FIELD of the reply if asked.
+# Send a request; fail with its error, or print FIELD of the reply if asked
+# (a path like worker.name reaches inside).
 call() {
   reply=$(request "$1")
   out=$(js '
     const r = JSON.parse(argv[0]);
     if (!r.ok) return "!" + (r.error || "KinTerm refused.");
-    const v = argv[1] ? r[argv[1]] : undefined;
+    const v = argv[1] ? argv[1].split(".").reduce((o, k) => (o == null ? undefined : o[k]), r) : undefined;
     return v === undefined ? "" : (typeof v === "string" ? v : JSON.stringify(v));
   ' "$reply" "${2:-}")
   case "$out" in
@@ -185,10 +193,9 @@ spawn() {
   fi
   [ -n "$cwd" ] || cwd=$PWD
   command=$(join_command "$@")
-  worker=$(call "$(obj cmd spawn kind "$kind" name "$name" cwd "$cwd" command "$command" \
-    direction "$direction" allowSpawn "=$allow" keepAwake "=$awake")" worker)
-  # Its name, for the commands that follow.
-  js 'return JSON.parse(argv[0]).name' "$worker"
+  # Prints its name, for the commands that follow.
+  call "$(obj cmd spawn kind "$kind" name "$name" cwd "$cwd" command "$command" \
+    direction "$direction" allowSpawn "=$allow" keepAwake "=$awake")" worker.name
 }
 
 list() {
@@ -225,13 +232,15 @@ wait_for() {
   case "$until" in done | idle | any) ;; *) die "--until is done, idle or any." ;; esac
   case "$timeout" in "" | *[!0-9]*) die "--timeout takes seconds." ;; esac
   start=$(date +%s)
-  first=""
   while :; do
-    workers=$(call '{"cmd":"workers"}' workers)
+    # The reply is read and judged in one osascript, not two.
+    reply=$(request '{"cmd":"workers"}')
     # done: every named worker settled (finished its turn, needs someone,
     # failed, or exited). idle: none is working. any: one of them settled.
     verdict=$(js '
-      const all = JSON.parse(argv[0]);
+      const r = JSON.parse(argv[0]);
+      if (!r.ok) return "!" + (r.error || "KinTerm refused.");
+      const all = r.workers || [];
       const names = argv[1].trim() ? argv[1].trim().split(/\s+/) : all.map(w => w.name);
       const until = argv[2];
       const picked = [];
@@ -249,7 +258,7 @@ wait_for() {
         const code = w.exitCode !== undefined ? " (exit " + w.exitCode + ")" : "";
         return `${w.name}: ${w.state}${code}${w.needs ? " (" + w.needs + ")" : ""}${w.msg ? " - " + w.msg : ""}${said}`;
       }).join("\n");
-    ' "${workers:-[]}" "$names" "$until")
+    ' "$reply" "$names" "$until")
     case "$verdict" in
       !*) die "${verdict#!}" ;;
       "") ;;
@@ -262,8 +271,7 @@ wait_for() {
       echo "$me: still working after ${timeout}s." >&2
       exit 2
     fi
-    [ -n "$first" ] || first=1
-    sleep 2
+    sleep 1
   done
 }
 
