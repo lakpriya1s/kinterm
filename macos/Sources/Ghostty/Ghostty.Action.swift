@@ -206,6 +206,7 @@ extension Ghostty.Action {
             switch app {
             case "claude-code": return "Claude Code"
             case "codex": return "Codex"
+            case "antigravity", "agy": return "Antigravity"
             case let app?: return app
             case nil: return "Agent"
             }

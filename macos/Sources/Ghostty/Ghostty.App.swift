@@ -1660,6 +1660,9 @@ extension Ghostty {
                 // crashed, was interrupted, or skipped its last report).
                 let exitCode = v.exit_code
                 DispatchQueue.main.async {
+                    if let status = surfaceView.programStatus, status.state != .clear {
+                        TerminalResume.forgetSession(for: surfaceView.id)
+                    }
                     surfaceView.updateProgramStatus(.init(
                         state: .clear, kind: nil, progress: nil,
                         app: nil, title: nil, msg: nil, account: nil,

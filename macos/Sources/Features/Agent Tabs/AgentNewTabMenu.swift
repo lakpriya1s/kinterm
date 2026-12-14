@@ -39,10 +39,10 @@ enum AgentLauncher {
 
         var config = Ghostty.SurfaceConfiguration()
         config.workingDirectory = pwd
-        if let folder = account.folder {
+        if let folder = account.folder, let variable = agent.configVariable {
             // The whole tab uses this account, so running the agent again
             // later in the same tab keeps it.
-            config.environmentVariables[agent.configVariable] = folder
+            config.environmentVariables[variable] = folder
         }
 
         // Typed into the shell rather than run as the tab's command, so the
@@ -82,7 +82,7 @@ enum AgentLauncher {
         func record(_ path: String, _ used: Date) {
             guard path != home, path != "/",
                   !(path as NSString).lastPathComponent.hasPrefix("."),
-                  !path.contains("/.claude"), !path.contains("/.codex"),
+                  !path.contains("/.claude"), !path.contains("/.codex"), !path.contains("/.gemini"),
                   // Scratch folders of agents run by other tools.
                   !["/tmp/", "/private/tmp/", "/private/var/folders/", "/var/folders/"].contains(where: path.hasPrefix),
                   fm.fileExists(atPath: path) else { return }
@@ -94,6 +94,7 @@ enum AgentLauncher {
             switch account.agent {
             case .claude: claudeProjects(in: folder, record)
             case .codex: codexProjects(in: folder, record)
+            case .agy: break
             }
         }
 
@@ -217,7 +218,8 @@ enum AgentLauncher {
         panel.canCreateDirectories = true
         panel.showsHiddenFiles = true
         panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
-        panel.message = "Choose a \(agent.displayName) config folder (\(agent.configVariable)), e.g. ~/\(agent.folderPrefix)-work"
+        let varNote = agent.configVariable.map { " (\($0))" } ?? ""
+        panel.message = "Choose a \(agent.displayName) config folder\(varNote), e.g. ~/\(agent.folderPrefix)-work"
         panel.prompt = "Add Account"
 
         let add = { (response: NSApplication.ModalResponse) in
@@ -481,34 +483,47 @@ struct AgentNewTabMenu: View {
     /// An agent's accounts, and making or adding one.
     @ViewBuilder
     private func agentSection(_ agent: AgentKind) -> some View {
-        Text(agent.displayName.uppercased())
-            .font(.system(size: 11.5, weight: .semibold))
-            .tracking(0.46)
-            .foregroundColor(MenuColors.muted)
-            .padding(EdgeInsets(top: 6, leading: 12, bottom: 4, trailing: 12))
+        let accounts = store.accounts(of: agent)
+        let showAddSingle = !agent.supportsMultipleAccounts && accounts.isEmpty
+            && !AgentAccountStore.configFolders(for: agent).isEmpty
+        if agent.supportsMultipleAccounts || !accounts.isEmpty || showAddSingle {
+            Text(agent.displayName.uppercased())
+                .font(.system(size: 11.5, weight: .semibold))
+                .tracking(0.46)
+                .foregroundColor(MenuColors.muted)
+                .padding(EdgeInsets(top: 6, leading: 12, bottom: 4, trailing: 12))
 
-        ForEach(store.accounts(of: agent)) { account in
-            AgentAccountMenuItem(
-                account: account,
-                running: AgentLauncher.runningCount(for: account.id),
-                shortcut: AgentLauncher.shortcut(
-                    forAccountAt: store.orderedAccounts.firstIndex(of: account) ?? Int.max),
-                action: run {
-                    AgentLauncher.newAgentTab(
-                        account: account, from: controller, in: folder, worktree: worktree && inGitRepo)
-                },
-                rename: run { AgentLauncher.rename(account, attachedTo: controller.window) })
-        }
+            ForEach(accounts) { account in
+                AgentAccountMenuItem(
+                    account: account,
+                    running: AgentLauncher.runningCount(for: account.id),
+                    shortcut: AgentLauncher.shortcut(
+                        forAccountAt: store.orderedAccounts.firstIndex(of: account) ?? Int.max),
+                    action: run {
+                        AgentLauncher.newAgentTab(
+                            account: account, from: controller, in: folder, worktree: worktree && inGitRepo)
+                    },
+                    rename: run { AgentLauncher.rename(account, attachedTo: controller.window) })
+            }
 
-        AgentMenuItem(textColor: MenuColors.secondary, action: run {
-            AgentLauncher.newAccount(agent, from: controller)
-        }) {
-            Text("New \(agent.displayName) account…")
-        }
-        AgentMenuItem(textColor: MenuColors.secondary, action: run {
-            AgentLauncher.addAccount(agent, attachedTo: controller.window)
-        }) {
-            Text("Add existing account…")
+            if agent.supportsMultipleAccounts {
+                AgentMenuItem(textColor: MenuColors.secondary, action: run {
+                    AgentLauncher.newAccount(agent, from: controller)
+                }) {
+                    Text("New \(agent.displayName) account…")
+                }
+                AgentMenuItem(textColor: MenuColors.secondary, action: run {
+                    AgentLauncher.addAccount(agent, attachedTo: controller.window)
+                }) {
+                    Text("Add existing account…")
+                }
+            } else if showAddSingle {
+                AgentMenuItem(textColor: MenuColors.secondary, action: run {
+                    AgentAccountStore.shared.add(folder: agent.defaultConfigFolder, agent: agent)
+                }) {
+                    Text("Add \(agent.displayName)")
+                }
+            }
         }
     }
 

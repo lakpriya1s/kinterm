@@ -71,7 +71,7 @@ A tab with splits shows its most urgent agent: waiting, then error, done, workin
 | 📝 | **Markdown Viewer.** <kbd>⌘</kbd><kbd>⇧</kbd><kbd>M</kbd> opens a viewer beside the terminal (a tile in Grid View, or pop it out into its own window) that renders the repo's Markdown files (plans, notes, `AGENTS.md`), with a file list you can show beside them, and reloads as an agent edits them. When an agent changes a file, what it changed is highlighted and the page scrolls there; step through the changes from the toolbar. <kbd>⌘</kbd>-click a `.md` path in a terminal to open it there, and agents open what they wrote with `kinterm-ctl markdown` |
 | ☕ | **Keeps your Mac awake while agents work.** A long agent run doesn't stall because the Mac went to sleep. Also for a set time, until you turn it off, or until one tab's command finishes. A cup in the tab bar and the menu bar, <kbd>⌥</kbd><kbd>⌘</kbd><kbd>K</kbd> to turn it on. [More below](#keep-your-mac-awake) |
 | 🔘 | **Buttons for the tools.** Grid View, Review Changes, the browser and Keep Mac Awake sit at the end of the tab bar, lit while on, with a count of changed files on Review |
-| ♻️ | **Picks up where you left off.** After you quit, restart or crash, windows come back as they were: agent tabs resume their Claude Code or Codex session, other terminals show their old output. [More below](#pick-up-where-you-left-off) |
+| ♻️ | **Picks up where you left off.** After you quit, restart or crash, windows come back as they were: agent tabs resume their Claude Code, Codex or Antigravity session, other terminals show their old output. [More below](#pick-up-where-you-left-off) |
 | 📋 | **Copy agent text whole.** <kbd>⌘</kbd><kbd>⇧</kbd><kbd>C</kbd> copies text an agent broke into lines (paragraphs, commands, links) as one piece, and <kbd>⌘</kbd>-click opens links split across lines. [More below](#copy-agent-text-whole) |
 | 🎨 | **Tab colours.** Right-click a tab, or an account, to give it a colour |
 | 📡 | **An open protocol.** Any agent or script can report its state with [OSC 7501](#any-agent-osc-7501) |
@@ -118,9 +118,9 @@ console and network requests through an MCP server (Chrome DevTools MCP, pointed
 browser). While they do, the page glows blue and shows their cursor and clicks. The
 browser loads nothing until you open it. It needs Apple silicon.
 
-**Connect Agents**, in the Setup Assistant, installs the **KinTerm skill** for Claude Code
-(so agents know to show their work in the browser and hand changes over for review) and
-gives Claude Code and Codex the browser's tools. Or from a terminal:
+**Connect Agents**, in the Setup Assistant, installs the **KinTerm skill** for Claude Code,
+Codex and Antigravity (so agents know to show their work in the browser and hand changes over
+for review) and gives them the browser's and KinTerm's tools. Or from a terminal:
 
 ```sh
 kinterm-browser open 3000      # open or show a page
@@ -194,10 +194,10 @@ with an external display.
 When KinTerm reopens, after you quit it, restart your Mac or a crash, your windows,
 tabs and splits come back in the same folders, and so does what was in them:
 
-- **Agent tabs resume their session.** KinTerm's Claude Code and Codex hooks note each
+- **Agent tabs resume their session.** KinTerm's Claude Code, Codex and Antigravity hooks note each
   tab's session once you've sent it something, with the account it runs under (from the
   `+` menu, or an alias that sets `CLAUDE_CONFIG_DIR` / `CODEX_HOME`). The reopened tab
-  runs `claude --resume <id>` or `codex resume <id>` in the folder the session started in.
+  runs `claude --resume <id>`, `codex resume <id>` or `agy --resume <id>` in the folder the session started in.
   A session you end yourself (`/exit`, <kbd>⌃</kbd><kbd>D</kbd>) isn't brought back.
 - **Other terminals show their old output.** The last 2,000 lines, in their colours,
   above a dim *restored after restart* line and a new prompt. KinTerm saves them every

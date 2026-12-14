@@ -75,12 +75,12 @@ if pgrep -f "$APP/Contents/MacOS/" >/dev/null; then
 fi
 
 # `open` passes this environment on to the app and every terminal in it.
-# Run from inside Claude Code, that includes Claude's own variables: then
-# `claude` in the dev app thinks it's a child session and stops saving
-# transcripts, and CLAUDE_CONFIG_DIR pins every tab to one account. Leave
-# them out.
+# Run from inside Claude Code or Antigravity, that includes the agent's own
+# variables: then `claude` or `agy` in the dev app thinks it's a child
+# session, and CLAUDE_CONFIG_DIR pins every tab to one account. Leave them
+# out.
 unset_args=""
-for name in $(env | sed -nE 's/^(CLAUDECODE|CLAUDE_[A-Z0-9_]*)=.*/\1/p'); do
+for name in $(env | sed -nE 's/^(CLAUDECODE|CLAUDE_[A-Z0-9_]*|ANTIGRAVITY_[A-Z0-9_]*)=.*/\1/p'); do
   unset_args="$unset_args -u $name"
 done
 

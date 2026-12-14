@@ -10,6 +10,8 @@ import Foundation
 /// - Codex: the hook is copied to `~/.config/kinterm/agents/codex/`, a Codex
 ///   home's `hooks.json` runs it, and its `config.toml` records that you
 ///   trust it, as Codex's `/hooks` would, so it runs without asking.
+/// - Antigravity (`agy`): the hook is copied to `~/.config/kinterm/agents/agy/`
+///   and registered as the `"kinterm-status"` entry in `~/.gemini/config/hooks.json`.
 enum AgentHookInstaller {
     enum InstallError: LocalizedError {
         case hookMissing(AgentKind)
@@ -30,6 +32,7 @@ enum AgentHookInstaller {
         switch agent {
         case .claude: return "kinterm-agent-status"
         case .codex: return "kinterm-codex-status"
+        case .agy: return "kinterm-agy-status"
         }
     }
 
@@ -57,7 +60,12 @@ enum AgentHookInstaller {
         let env = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : $0 }
         let config = env.map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config")
-        let folder = agent == .claude ? "claude-code" : "codex"
+        let folder: String
+        switch agent {
+        case .claude: folder = "claude-code"
+        case .codex: folder = "codex"
+        case .agy: folder = "agy"
+        }
         return config.appendingPathComponent("kinterm/agents/\(folder)/\(hookName(agent))")
     }
 
@@ -95,11 +103,11 @@ enum AgentHookInstaller {
         }
 
         let command = hookURL(agent).path
-        var hooks = config["hooks"] as? [String: Any] ?? [:]
         // Where our entry is in each event's list, for Codex's trust records.
         var positions: [(key: String, index: Int, timeout: Int)] = []
         switch agent {
         case .claude:
+            var hooks = config["hooks"] as? [String: Any] ?? [:]
             for event in claudeEvents {
                 var entries = (hooks[event.name] as? [[String: Any]] ?? []).filter { !isOurs($0, agent) }
                 var entry: [String: Any] = ["hooks": [["type": "command", "command": command, "timeout": 5]]]
@@ -107,15 +115,30 @@ enum AgentHookInstaller {
                 entries.append(entry)
                 hooks[event.name] = entries
             }
+            config["hooks"] = hooks
         case .codex:
+            var hooks = config["hooks"] as? [String: Any] ?? [:]
             for event in codexEvents {
                 var entries = (hooks[event.name] as? [[String: Any]] ?? []).filter { !isOurs($0, agent) }
                 entries.append(["hooks": [["type": "command", "command": command, "timeout": event.timeout]]])
                 hooks[event.name] = entries
                 positions.append((event.key, entries.count - 1, event.timeout))
             }
+            config["hooks"] = hooks
+        case .agy:
+            // Antigravity's hooks.json maps top-level hook names to their
+            // event specs: flat handler arrays for lifecycle events, and
+            // matcher-grouped arrays for PreToolUse / PostToolUse.
+            let handler: [String: Any] = ["type": "command", "command": command, "timeout": 5]
+            let grouped: [[String: Any]] = [["matcher": "*", "hooks": [handler]]]
+            config["kinterm-status"] = [
+                "SessionStart": [handler],
+                "PreInvocation": [handler],
+                "PreToolUse": grouped,
+                "PostToolUse": grouped,
+                "Stop": [handler],
+            ]
         }
-        config["hooks"] = hooks
 
         let data = try JSONSerialization.data(
             withJSONObject: config, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])

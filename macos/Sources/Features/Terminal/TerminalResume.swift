@@ -47,6 +47,7 @@ enum TerminalResume {
             switch agent {
             case .claude: return "\(agent.command) --resume \(id)"
             case .codex: return "\(agent.command) resume \(id)"
+            case .agy: return "\(agent.command) --resume \(id)"
             }
         }
     }
@@ -95,17 +96,33 @@ enum TerminalResume {
     /// Whether the agent saved the session's conversation, so resuming it
     /// works. Claude Code only saves one after its first message, as
     /// `<config>/projects/<folder>/<id>.jsonl`, in the account's config
-    /// folder (`~/.claude` by default). Codex is assumed to have it.
+    /// folder (`~/.claude` by default). Antigravity saves conversations in
+    /// `~/.gemini/antigravity-cli/brain/<id>` or `conversations/<id>.pb`.
+    /// Codex is assumed to have it.
     private static func hasConversation(agent: AgentKind, session: String, configFolder: String?) -> Bool {
-        guard agent == .claude else { return true }
-        let config = configFolder.map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
-        let projects = config.appendingPathComponent("projects")
         let fm = FileManager.default
-        guard let folders = try? fm.contentsOfDirectory(atPath: projects.path) else { return false }
-        return folders.contains {
-            fm.fileExists(atPath: projects.appendingPathComponent($0).appendingPathComponent("\(session).jsonl").path)
+        switch agent {
+        case .claude:
+            let config = configFolder.map { URL(fileURLWithPath: $0) }
+                ?? fm.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
+            let projects = config.appendingPathComponent("projects")
+            guard let folders = try? fm.contentsOfDirectory(atPath: projects.path) else { return false }
+            return folders.contains {
+                fm.fileExists(atPath: projects.appendingPathComponent($0).appendingPathComponent("\(session).jsonl").path)
+            }
+        case .codex:
+            return true
+        case .agy:
+            let cliDir = fm.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity-cli")
+            return fm.fileExists(atPath: cliDir.appendingPathComponent("brain/\(session)").path)
+                || fm.fileExists(atPath: cliDir.appendingPathComponent("conversations/\(session).pb").path)
         }
+    }
+
+    /// Forget a recorded session when its command exits back to the shell
+    /// prompt (for agents like Antigravity that have no SessionEnd hook).
+    static func forgetSession(for id: UUID) {
+        try? FileManager.default.removeItem(at: sessionsFolder.appendingPathComponent(id.uuidString))
     }
 
     /// Change a reopened terminal's configuration so it resumes its agent
@@ -113,8 +130,8 @@ enum TerminalResume {
     static func resumeAgent(for id: UUID, in config: inout Ghostty.SurfaceConfiguration) -> Bool {
         guard let session = agentSession(for: id) else { return false }
         if let folder = session.folder { config.workingDirectory = folder }
-        if let configFolder = session.configFolder {
-            config.environmentVariables[session.agent.configVariable] = configFolder
+        if let configFolder = session.configFolder, let variable = session.agent.configVariable {
+            config.environmentVariables[variable] = configFolder
         }
         // Typed into the shell, like a new agent tab, so the shell stays
         // when the agent exits.

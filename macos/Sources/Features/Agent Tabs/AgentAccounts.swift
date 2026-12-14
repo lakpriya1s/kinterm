@@ -6,6 +6,7 @@ import SwiftUI
 enum AgentKind: String, Codable, CaseIterable, Identifiable {
     case claude
     case codex
+    case agy
 
     var id: String { rawValue }
 
@@ -13,6 +14,7 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
+        case .agy: return "Antigravity"
         }
     }
 
@@ -27,30 +29,49 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .claude: return "claude"
         case .codex: return "codex -c features.daemon_auto_start=false"
+        case .agy: return "agy"
         }
     }
 
-    /// The environment variable naming an account's config folder.
-    var configVariable: String {
+    /// The environment variable naming an account's config folder, or nil
+    /// for agents with a single global config folder.
+    var configVariable: String? {
         switch self {
         case .claude: return "CLAUDE_CONFIG_DIR"
         case .codex: return "CODEX_HOME"
+        case .agy: return nil
         }
     }
 
-    /// Config folders are `~/<prefix>` and `~/<prefix>-<name>`.
+    /// Whether the agent supports separate config folders per account.
+    var supportsMultipleAccounts: Bool { configVariable != nil }
+
+    /// Config folders are `~/<prefix>` and `~/<prefix>-<name>` for
+    /// multi-account agents, or the account id for single-config agents.
     var folderPrefix: String {
         switch self {
         case .claude: return ".claude"
         case .codex: return ".codex"
+        case .agy: return "agy"
         }
     }
 
-    /// What its status hook reports as `app` in OSC 7501.
+    /// The agent's default config folder, where hooks, skills and MCP config live.
+    var defaultConfigFolder: URL {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        switch self {
+        case .claude: return home.appendingPathComponent(".claude")
+        case .codex: return home.appendingPathComponent(".codex")
+        case .agy: return home.appendingPathComponent(".gemini/config")
+        }
+    }
+
+    /// What its status hook (and native OSC 7501) reports as `app`.
     var appID: String {
         switch self {
         case .claude: return "claude-code"
         case .codex: return "codex"
+        case .agy: return "antigravity"
         }
     }
 
@@ -59,12 +80,15 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .claude: return ["settings.json", ".claude.json", "projects"]
         case .codex: return ["config.toml", "auth.json", "sessions"]
+        case .agy: return ["hooks.json", "mcp_config.json", "skills"]
         }
     }
 
-    /// The agent whose config folder this is, from its name.
+    /// The agent whose config folder or account id this is.
     static func forFolder(named name: String) -> AgentKind? {
-        allCases.first { name == $0.folderPrefix || name.hasPrefix($0.folderPrefix + "-") }
+        allCases.first {
+            name == $0.folderPrefix || ($0.supportsMultipleAccounts && name.hasPrefix($0.folderPrefix + "-"))
+        }
     }
 
     /// The agent that reports this `app` in OSC 7501.
@@ -152,6 +176,10 @@ final class AgentAccountStore: ObservableObject {
     /// KinTerm knew Codex, so a Codex account you remove stays removed.
     private static let codexAddedKey = "AgentAccountsCodexAdded"
 
+    /// Set once Antigravity has been added to accounts saved before
+    /// KinTerm knew Antigravity, so removing it stays removed.
+    private static let agyAddedKey = "AgentAccountsAgyAdded"
+
     @Published private(set) var accounts: [AgentAccount] {
         didSet {
             if let data = try? JSONEncoder().encode(accounts) {
@@ -176,6 +204,15 @@ final class AgentAccountStore: ObservableObject {
                 add(id: folder.lastPathComponent, folder: folder.path, agent: .codex)
             }
             UserDefaults.ghostty.set(true, forKey: Self.codexAddedKey)
+        }
+        if !UserDefaults.ghostty.bool(forKey: Self.agyAddedKey) {
+            for folder in Self.configFolders(for: .agy) {
+                let id = Self.accountID(for: folder, agent: .agy)
+                if !accounts.contains(where: { $0.id == id }) {
+                    add(id: id, folder: folder.path, agent: .agy)
+                }
+            }
+            UserDefaults.ghostty.set(true, forKey: Self.agyAddedKey)
         }
     }
 
@@ -211,12 +248,18 @@ final class AgentAccountStore: ObservableObject {
         accounts.removeAll { $0.id == id }
     }
 
-    /// Add a config folder the user picked. Its id is the folder's name,
-    /// which is what the hook reports. Returns the existing account if the
-    /// folder is already known.
+    /// The account id for `folder` under `agent`: the folder's name for
+    /// multi-account agents, or the agent's fixed id (`"agy"`) when the
+    /// config folder's own name isn't unique (`~/.gemini/config`).
+    static func accountID(for folder: URL, agent: AgentKind) -> String {
+        agent.supportsMultipleAccounts ? folder.lastPathComponent : agent.folderPrefix
+    }
+
+    /// Add a config folder the user picked. Its id is what the hook reports.
+    /// Returns the existing account if the folder is already known.
     @discardableResult
     func add(folder: URL, agent: AgentKind) -> AgentAccount {
-        let id = folder.lastPathComponent
+        let id = Self.accountID(for: folder, agent: agent)
         if let index = accounts.firstIndex(where: { $0.id == id }) {
             accounts[index].folder = folder.path
             accounts[index].agent = agent
@@ -244,10 +287,20 @@ final class AgentAccountStore: ObservableObject {
     }
 
     /// `~/.claude` and every `~/.claude-*` folder that holds a Claude
-    /// config, or the same for Codex's `~/.codex*`.
+    /// config, the same for Codex's `~/.codex*`, or `~/.gemini/config` when
+    /// Antigravity CLI (`~/.gemini/antigravity-cli`) is present.
     static func configFolders(for agent: AgentKind) -> [URL] {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? []
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        if agent == .agy {
+            let cliDir = home.appendingPathComponent(".gemini/antigravity-cli")
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: cliDir.path, isDirectory: &isDir), isDir.boolValue {
+                return [agent.defaultConfigFolder]
+            }
+            return []
+        }
+        let names = (try? fm.contentsOfDirectory(atPath: home.path)) ?? []
         let prefix = agent.folderPrefix
         return names
             .filter { AgentKind.forFolder(named: $0) == agent }
@@ -255,8 +308,12 @@ final class AgentAccountStore: ObservableObject {
             .compactMap { configFolder(named: $0, for: agent) }
     }
 
-    /// `~/<name>` if it is a folder that holds the agent's config.
+    /// `~/<name>` if it is a folder that holds the agent's config, or
+    /// `~/.gemini/config` for Antigravity.
     private static func configFolder(named name: String, for agent: AgentKind) -> URL? {
+        if agent == .agy {
+            return name == agent.folderPrefix ? agent.defaultConfigFolder : nil
+        }
         let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(name)
         let fm = FileManager.default
         var isDirectory: ObjCBool = false

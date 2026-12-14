@@ -101,8 +101,8 @@ With the `kinterm` MCP server connected, the same is `run`, `logs` and
   when you finish something long or need the user and they may not be
   looking. Don't notify for every small step.
 - `kinterm-ctl status working "Refactoring auth"` (`set_status`) shows on
-  your tab. Claude Code and Codex with KinTerm's hooks already report
-  this, so only use it if yours doesn't.
+  your tab. Claude Code, Codex and Antigravity with KinTerm's hooks already
+  report this, so only use it if yours doesn't.
 
 ## Keep the Mac awake for long work
 

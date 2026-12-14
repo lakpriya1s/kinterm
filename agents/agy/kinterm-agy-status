@@ -1,0 +1,239 @@
+#!/bin/sh
+# Antigravity (agy) hook that reports the session's status to KinTerm using
+# OSC 7501 (the Program Status Protocol). KinTerm shows it as a face on the
+# tab and sends a notification when Antigravity finishes or needs you.
+#
+# Antigravity runs this for each hook event with camelCase JSON on stdin and
+# parses stdout strictly as protojson. See README.md for the registered events.
+
+input=$(cat)
+
+# Read a top-level string field from the hook's JSON input.
+field() {
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$input" | jq -r --arg k "$1" '.[$k] // empty | if type == "string" then . else empty end' 2>/dev/null
+  else
+    printf '%s' "$input" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" | head -n 1
+  fi
+}
+
+event=$(field hookEventName)
+
+# Always return valid JSON on stdout so Antigravity's protojson parser never
+# logs an error. Stop requires a decision (anything other than "continue"
+# lets the agent stop); other events take an empty object.
+finish() {
+  if [ "$event" = Stop ]; then
+    printf '{"decision":"stop"}\n'
+  else
+    printf '{}\n'
+  fi
+  exit 0
+}
+
+# Only talk to terminals that understand OSC 7501. KinTerm still sets
+# TERM_PROGRAM=ghostty, so programs that check for Ghostty's features keep
+# working in it.
+[ "$TERM_PROGRAM" = "ghostty" ] || finish
+
+# Read a string field from toolCall.args.
+tool_arg() {
+  command -v jq >/dev/null 2>&1 || return 0
+  printf '%s' "$input" | jq -r --arg k "$1" '.toolCall.args[$k] // empty | if type == "string" then . elif type == "array" then join(" ") else empty end' 2>/dev/null
+}
+
+# Encode text for a title, msg or last value: one line, at most 180
+# bytes, valid UTF-8 (iconv drops a character cut in half), then base64.
+encode() {
+  printf '%s' "$1" | tr '\n\r\t' '   ' | tr -d '\000-\037' | tr -s ' ' | head -c 180 |
+    iconv -c -f UTF-8 -t UTF-8 2>/dev/null | base64 | tr -d '\n'
+}
+
+# What a tool call is about, for the hover card.
+tool_detail() {
+  detail=$(tool_arg toolSummary)
+  [ -n "$detail" ] || detail=$(tool_arg CommandLine)
+  [ -n "$detail" ] || detail=$(tool_arg Path)
+  [ -n "$detail" ] || detail=$(tool_arg query)
+  [ -n "$detail" ] || detail=$(tool_arg Role)
+  [ -n "$detail" ] || detail=$(tool_arg ToolName)
+  [ -n "$detail" ] || detail=$(tool_arg Description)
+  [ -n "$detail" ] || detail=$(tool_arg description)
+  [ -n "$detail" ] || detail=$(tool_arg command)
+  [ -n "$detail" ] || detail=$(tool_arg file_path)
+  [ -n "$detail" ] || detail=$(tool_arg path)
+  printf '%s' "$detail"
+}
+
+# How much of the context window the conversation uses, 0-100, from the
+# token counts of the last model response in the transcript.
+context_percent() {
+  command -v jq >/dev/null 2>&1 || return 0
+  transcript=$(field transcriptPath)
+  [ -f "$transcript" ] || return 0
+  tail -n 200 "$transcript" 2>/dev/null | jq -rs '
+    def window($model):
+      ($model | ascii_downcase) as $m
+      | if ($m | contains("[1m]")) then 1000000
+        elif ($m | contains("claude")) then
+          (($m | capture("(?<family>opus|sonnet|haiku)-(?<major>[0-9]+)(-(?<minor>[0-9]{1,2})(?![0-9]))?")
+            // {family: "", major: "0"}) as $c
+          | ($c.major | tonumber) as $major | ($c.minor // "0" | tonumber) as $minor
+          | if $c.family == "opus" and ($major > 4 or ($major == 4 and $minor >= 7)) then 1000000
+            elif $c.family == "sonnet" and $major >= 5 then 1000000
+            elif $c.family == "haiku" and ($major > 5 or ($major == 5 and $minor >= 5)) then 1000000
+            else 200000 end)
+        else 1000000 end;
+    [.[] | select(.type == "PLANNER_RESPONSE" and (.input_tokens != null or .cache_read_tokens != null))]
+    | last // empty
+    | (((.input_tokens // 0) + (.cache_read_tokens // 0)) * 100 / window(.model // ""))
+    | if . > 100 then 100 else floor end
+  ' 2>/dev/null
+}
+
+# The last assistant reply from the transcript, for the hover card on Stop.
+last_reply() {
+  command -v jq >/dev/null 2>&1 || return 0
+  transcript=$(field transcriptPath)
+  [ -f "$transcript" ] || return 0
+  tail -n 50 "$transcript" 2>/dev/null | jq -rs '
+    [.[] | select(.type == "PLANNER_RESPONSE") | (.response // .content // empty) | select(type == "string" and length > 0)]
+    | last // empty
+  ' 2>/dev/null
+}
+
+cwd=$(field cwd)
+
+# KinTerm reopens its tabs after a restart or a crash. So it can resume
+# this conversation in the same tab, record it in a file named after the
+# tab (KINTERM_SURFACE_ID, which a reopened tab keeps). Recorded from the
+# first prompt on, not at SessionStart.
+session_file=""
+case "${KINTERM_SURFACE_ID:-}" in
+  "" | *[!A-Fa-f0-9-]*) ;;
+  *) session_file="${XDG_CONFIG_HOME:-$HOME/.config}/kinterm/sessions/$KINTERM_SURFACE_ID" ;;
+esac
+if [ -n "$session_file" ] && [ "$event" != SessionStart ]; then
+  session=$(field conversationId)
+  case "$session" in
+    "" | *[!A-Za-z0-9_-]*) ;;
+    *)
+      if ! grep -qx "session=$session" "$session_file" 2>/dev/null &&
+        mkdir -p "${session_file%/*}" 2>/dev/null; then
+        printf 'agent=agy\nsession=%s\nconfig=\ncwd=%s\n' \
+          "$session" "${cwd:-$PWD}" >"$session_file.tmp" 2>/dev/null &&
+          mv -f "$session_file.tmp" "$session_file" 2>/dev/null
+      fi
+      ;;
+  esac
+fi
+
+kind=""
+msg=""
+last=""
+
+case "$event" in
+  SessionStart)
+    state=idle
+    msg="Ready"
+    ;;
+  PreInvocation)
+    state=working
+    inv=0
+    if command -v jq >/dev/null 2>&1; then
+      inv=$(printf '%s' "$input" | jq -r '.invocationNum // 0' 2>/dev/null)
+    fi
+    if [ "$inv" = "0" ]; then
+      msg=$(field lastUserInput)
+    fi
+    [ -n "$msg" ] || msg="Thinking"
+    ;;
+  PreToolUse)
+    if command -v jq >/dev/null 2>&1; then
+      tool=$(printf '%s' "$input" | jq -r '.toolCall.name // empty' 2>/dev/null)
+    else
+      tool=$(printf '%s' "$input" | sed -n 's/.*"toolCall"[^{]*{[^}]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    fi
+    if [ "$tool" = "ask_question" ]; then
+      state=blocked
+      kind=question
+      if command -v jq >/dev/null 2>&1; then
+        msg=$(printf '%s' "$input" | jq -r '.toolCall.args.questions[0].question // empty' 2>/dev/null)
+      fi
+      [ -n "$msg" ] || msg="Waiting for your answer"
+    else
+      state=working
+      detail=$(tool_detail)
+      if [ -n "$detail" ]; then msg="$tool: $detail"; else msg="${tool:-Running tool}"; fi
+    fi
+    ;;
+  PostToolUse)
+    state=working
+    msg="Thinking"
+    ;;
+  Stop)
+    reason=$(field terminationReason)
+    err=$(field error)
+    if [ "$reason" = "USER_CANCELED" ]; then
+      state=idle
+      msg="Interrupted"
+    elif [ -n "$err" ] || [ "$reason" = "ERROR" ] || [ "$reason" = "MAX_INVOCATIONS" ] ||
+      [ "$reason" = "MAX_FORCED_INVOCATIONS" ] || [ "$reason" = "MAX_TOKEN_BUDGET_EXCEEDED" ] ||
+      [ "$reason" = "TERMINAL_CUSTOM_HOOK" ]; then
+      state=error
+      msg="${err:-Error: $reason}"
+    else
+      state=done
+      msg="Finished"
+      last=$(last_reply)
+    fi
+    ;;
+  *)
+    finish
+    ;;
+esac
+
+# Antigravity's native OSC 7501 uses app=antigravity (without account,
+# context, or last reply). Using the same app name lets KinTerm merge
+# our account ring, context %, and last reply with native status reports,
+# and fall back to our states in non-interactive (`agy -p`) runs.
+report="state=$state:app=antigravity:account=agy"
+[ -n "$kind" ] && report="$report:kind=$kind"
+[ -n "$cwd" ] && report="$report:title=$(encode "$(basename "$cwd")")"
+[ -n "$msg" ] && report="$report:msg=$(encode "$msg")"
+[ -n "$last" ] && report="$report:last=$(encode "$last")"
+context=$(context_percent)
+[ -n "$context" ] && report="$report:context=$context"
+
+# The terminal to write to. Hooks don't get the terminal as stdout and may
+# have no controlling terminal; then use the terminal of the nearest
+# parent process that has one: agy itself.
+status_tty() {
+  if [ -n "${GHOSTTY_STATUS_TTY:-}" ]; then
+    echo "$GHOSTTY_STATUS_TTY"
+    return
+  fi
+  if (: >/dev/tty) 2>/dev/null; then
+    echo /dev/tty
+    return
+  fi
+  pid=$PPID
+  i=0
+  while [ "${pid:-0}" -gt 1 ] && [ "$i" -lt 8 ]; do
+    t=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
+    case "$t" in
+      "" | "?" | "??") ;;
+      *)
+        [ -w "/dev/$t" ] && echo "/dev/$t"
+        return
+        ;;
+    esac
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    i=$((i + 1))
+  done
+}
+
+tty=$(status_tty)
+[ -n "$tty" ] && printf '\033]7501;%s\033\\' "$report" 2>/dev/null >"$tty"
+
+finish

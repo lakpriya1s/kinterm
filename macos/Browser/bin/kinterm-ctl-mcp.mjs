@@ -295,7 +295,7 @@ const tools = [
     inputSchema: {
       type: "object",
       properties: {
-        command: str("Command to run in the tab, e.g. claude \"<task>\" or codex \"<task>\"."),
+        command: str("Command to run in the tab, e.g. claude \"<task>\", codex \"<task>\" or agy -i \"<task>\"."),
         name: str("A short name (letters, digits, . _ -). Default: agent-N."),
         cwd: str("Folder to start in. Default: yours."),
         worktree: bool("Start in a new git worktree on branch kinterm/<name>."),
@@ -336,7 +336,7 @@ const tools = [
     description:
       "Wait until workers finish their turn or need someone (blocked on a question or permission, failed, " +
       "or exited), then say how each one ended, with its last message. until: 'done' waits for all, 'any' " +
-      "for the first. Waiting needs the worker to be an agent that reports status (Claude Code or Codex " +
+      "for the first. Waiting needs the worker to be an agent that reports status (Claude Code, Codex or Antigravity " +
       "with KinTerm's hooks).",
     inputSchema: {
       type: "object",

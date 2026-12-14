@@ -1,0 +1,397 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "KinTerm home" [ref=e4] [cursor=pointer]:
+        - /url: "#top"
+        - generic [ref=e14]: KinTerm
+      - link "Faces" [ref=e15] [cursor=pointer]:
+        - /url: "#faces"
+      - link "Features" [ref=e16] [cursor=pointer]:
+        - /url: "#features"
+      - link "Tools" [ref=e17] [cursor=pointer]:
+        - /url: "#tools"
+      - link "Protocol" [ref=e18] [cursor=pointer]:
+        - /url: "#protocol"
+      - link "KinTerm on GitHub" [ref=e19] [cursor=pointer]:
+        - /url: https://github.com/lakpriya1s/kinterm
+        - text: GitHub
+      - link "Download" [ref=e20] [cursor=pointer]:
+        - /url: https://github.com/lakpriya1s/kinterm/releases/latest/download/KinTerm.dmg
+  - main [ref=e21]:
+    - generic [ref=e23]:
+      - button "Your agent. Click it to change what it's doing." [ref=e24] [cursor=pointer]:
+        - generic [ref=e25]: z
+        - generic [aria-hidden]:
+          - generic: Poke me!
+      - heading "Your agent when it’s asleep." [level=1] [ref=e31]:
+        - text: Your agent
+        - generic [ref=e32]: when it’s asleep.
+      - paragraph [ref=e33]: Scroll to see how it's doing ↓
+    - generic [ref=e37]:
+      - generic [ref=e38]:
+        - generic [ref=e39]:
+          - generic [ref=e40]:
+            - generic [ref=e41]: Idle
+            - heading "Asleep until you need them." [level=3] [ref=e42]
+            - paragraph [ref=e43]: A gray face with its eyes shut. The agent is ready for a prompt.
+          - generic:
+            - generic: Working
+            - heading "Blue means busy." [level=3]
+            - paragraph: Darting eyes while it reads, edits and runs things. Go get a coffee.
+          - generic:
+            - generic: Waiting on you
+            - heading "Amber means it needs you." [level=3]
+            - paragraph: A surprised face and a “?”. One shortcut takes you straight there.
+          - generic:
+            - generic: Error
+            - heading "Red means it broke." [level=3]
+            - paragraph: X eyes and a little shake. You see it before you would think to check.
+          - generic:
+            - generic: Done
+            - heading "Green means done." [level=3]
+            - paragraph: A happy face and a dot until you look. A notification if you were somewhere else.
+        - generic [ref=e50]:
+          - generic [ref=e51]: ⌘
+          - generic [ref=e52]: J
+          - generic [ref=e53]: jump to who's waiting
+        - generic [aria-hidden]:
+          - generic: this is your Mac
+      - generic [ref=e54]:
+        - generic [aria-hidden] [ref=e55]:
+          - generic [ref=e56]: 
+          - generic [ref=e57]: KinTerm
+          - generic [ref=e58]: Shell
+          - generic [ref=e59]: Edit
+          - generic [ref=e60]: View
+          - generic [ref=e61]: Window
+          - generic [ref=e62]: 4 idle
+          - generic [ref=e65]: Fri 13 Nov 01:58
+        - generic [ref=e74]:
+          - generic [ref=e75]: Claude Code
+          - generic [ref=e80]:
+            - tablist "Agent tabs" [ref=e81]:
+              - tab "Rate limiting for login" [ref=e82] [cursor=pointer]:
+                - generic [ref=e83]: z
+              - tab "Fix session refresh bug" [ref=e89] [cursor=pointer]:
+                - generic [ref=e90]: z
+              - tab "Next.js docs site" [ref=e96] [cursor=pointer]:
+                - generic [ref=e97]: z
+              - tab "Staging cluster plan" [ref=e103] [cursor=pointer]:
+                - generic [ref=e104]: z
+              - tab "~/code" [ref=e110] [cursor=pointer]
+              - button "New tab" [ref=e116] [cursor=pointer]: +
+            - generic [ref=e117]: ✻ Welcome to Claude Code!
+        - status [ref=e119]:
+          - generic [ref=e120]:
+            - generic [ref=e131]:
+              - generic [ref=e132]: Fix session refresh bug finished
+              - generic [ref=e133]: Sessions now refresh before they expire. · took 4m 02s
+            - generic [ref=e134]: now
+    - generic [ref=e159]:
+      - generic [ref=e160]:
+        - generic [ref=e161]:
+          - generic [ref=e162]: Make them yours
+          - heading "Six families. One glance." [level=2] [ref=e163]: Six families.One glance.
+          - paragraph [ref=e164]: Pick a face set, a size and where the bar lives. Your choice follows you down the page.
+        - generic [ref=e165]:
+          - heading "Face set" [level=4] [ref=e166]
+          - generic [ref=e167]:
+            - button "Faces" [ref=e168] [cursor=pointer]
+            - button "Square" [ref=e175] [cursor=pointer]
+            - button "Orbs" [ref=e182] [cursor=pointer]
+            - button "Shapes" [ref=e188] [cursor=pointer]
+            - button "Bots" [ref=e195] [cursor=pointer]
+            - button "Spark" [ref=e202] [cursor=pointer]
+        - generic [ref=e209]:
+          - generic [ref=e210]:
+            - heading "Size" [level=4] [ref=e211]
+            - generic [ref=e212]:
+              - button "S" [ref=e213] [cursor=pointer]
+              - button "M" [ref=e215] [cursor=pointer]
+              - button "L" [ref=e217] [cursor=pointer]
+          - generic [ref=e219]:
+            - heading "Tab bar" [level=4] [ref=e220]
+            - generic [ref=e221]:
+              - button "Top" [ref=e222] [cursor=pointer]
+              - button "Bottom" [ref=e223] [cursor=pointer]
+              - button "Left" [ref=e224] [cursor=pointer]
+              - button "Right" [ref=e225] [cursor=pointer]
+      - generic [ref=e226]:
+        - generic [ref=e227]:
+          - generic [ref=e228]: ~/code · 6 tabs
+          - generic [ref=e233]:
+            - tablist "Agent tabs" [ref=e234]:
+              - tab "Rate limiting for login" [ref=e235] [cursor=pointer]:
+                - generic [ref=e236]: z
+              - tab "Fix session refresh bug" [ref=e242] [cursor=pointer]
+              - tab "Next.js docs site" [ref=e249] [cursor=pointer]:
+                - generic [ref=e250]: "?"
+              - tab "React Native release 2.4" [ref=e256] [cursor=pointer]
+              - tab "Staging cluster plan" [ref=e263] [cursor=pointer]
+              - tab "~/code" [ref=e270] [cursor=pointer]
+              - button "New tab" [ref=e276] [cursor=pointer]: +
+            - generic [ref=e277]:
+              - generic [ref=e278]: "> fix the session refresh bug"
+              - generic [ref=e280]: ⏺ Reading src/auth/session.ts
+        - generic [ref=e281]: Hover a face (or tap it) for the details.
+    - generic [ref=e283]:
+      - generic [ref=e284]:
+        - generic [ref=e285]: Stay in the loop
+        - heading "It tells you. You don't go looking." [level=2] [ref=e286]: It tells you.You don't go looking.
+      - generic [ref=e287]:
+        - article [ref=e288]:
+          - heading "Agents panel" [level=3] [ref=e289]
+          - paragraph [ref=e290]:
+            - text: Every agent in every window, most urgent first.
+            - generic [ref=e291]: ⌘⇧A
+            - text: to open it,
+            - generic [ref=e292]: ⌘J
+            - text: to jump to the next one waiting on you.
+          - generic [ref=e294]:
+            - generic [ref=e295]:
+              - generic [ref=e296]: Filter agents…
+              - generic [ref=e297]: ⌘⇧A
+            - generic [ref=e298]:
+              - generic [ref=e299]: All 5
+              - generic [ref=e300]: Waiting 1
+              - generic [ref=e301]: Working 1
+              - generic [ref=e302]: Done 1
+            - generic [ref=e303]:
+              - generic [ref=e304]: TAB
+              - generic [ref=e305]: DOING
+              - generic [ref=e306]: ACCOUNT
+              - generic [ref=e307]: TIME
+            - generic [ref=e308]:
+              - generic [ref=e309]:
+                - generic [ref=e310]: "?"
+                - generic [ref=e315]:
+                  - generic [ref=e316]: Fix session refresh bug
+                  - generic [ref=e317]: Window 1 · tab 2 · fix/session
+                - generic [ref=e318]: Edit src/auth/session.ts?
+                - generic [ref=e319]: Personal
+                - generic [ref=e321]: 1m
+              - generic [ref=e322]:
+                - generic [ref=e328]:
+                  - generic [ref=e329]: Staging cluster plan
+                  - generic [ref=e330]: Window 2 · tab 1 · main
+                - generic [ref=e331]: "API Error: 529 Overloaded"
+                - generic [ref=e332]: Work
+                - generic [ref=e334]: 3m ago
+              - generic [ref=e335]:
+                - generic [ref=e341]:
+                  - generic [ref=e342]: Next.js docs site
+                  - generic [ref=e343]: Window 1 · tab 3 · main
+                - generic [ref=e344]: Finished · Rewrote the quick start
+                - generic [ref=e345]: Work
+                - generic [ref=e347]: 4m ago
+              - generic [ref=e348]:
+                - generic [ref=e354]:
+                  - generic [ref=e355]: Rate limiting for login
+                  - generic [ref=e356]: Window 1 · tab 1 · feat/rate-limit
+                - generic [ref=e357]: "Bash: npm test -- login"
+                - generic [ref=e358]: Work
+                - generic [ref=e360]: 1m 12s
+              - generic [ref=e361]:
+                - generic [ref=e362]: z
+                - generic [ref=e367]:
+                  - generic [ref=e368]: React Native release 2.4
+                  - generic [ref=e369]: Window 2 · tab 2 · release/2.4
+                - generic [ref=e370]: Ready for a prompt
+                - generic [ref=e371]: Client
+                - generic [ref=e373]: 6m
+            - generic [ref=e374]:
+              - generic [ref=e375]: ↵ jump to tab
+              - generic [ref=e376]: ⌘J next waiting agent
+              - generic [ref=e377]: 5 agents · 2 windows
+        - article [ref=e378]:
+          - heading "Notifications" [level=3] [ref=e379]
+          - paragraph [ref=e380]: When an agent finishes, needs you or fails while you're elsewhere. Open tab or Dismiss.
+          - generic [ref=e382]:
+            - generic [ref=e383]:
+              - generic [ref=e394]:
+                - generic [ref=e395]: Fix session refresh bug needs you
+                - generic [ref=e396]: Edit src/auth/session.ts?
+              - generic [ref=e397]:
+                - generic [ref=e398]: now
+                - generic [ref=e399]: "?"
+            - generic [ref=e405]:
+              - generic [ref=e416]:
+                - generic [ref=e417]: Next.js docs site finished
+                - generic [ref=e418]: Rewrote the quick start · took 4m 02s
+              - generic [ref=e419]: now
+            - generic [ref=e427]:
+              - generic [ref=e438]:
+                - generic [ref=e439]: Staging cluster plan stopped with an error
+                - generic [ref=e440]: "API Error: 529 Overloaded"
+              - generic [ref=e441]: now
+            - generic [ref=e449]:
+              - generic [ref=e460]:
+                - generic [ref=e461]: React Native release 2.4 finished
+                - generic [ref=e462]: Bumped to 2.4.0 and tagged it · took 1m 48s
+              - generic [ref=e463]: now
+        - article [ref=e471]:
+          - heading "Many accounts" [level=3] [ref=e472]
+          - paragraph [ref=e473]:
+            - text: Each Claude account has a colour, as a tinted tab or a ring.
+            - generic [ref=e474]: ⌥⌘1–9
+            - text: opens a tab with one.
+          - generic [ref=e475]:
+            - generic [ref=e476]:
+              - generic [ref=e477]:
+                - generic [ref=e478]:
+                  - generic [ref=e479] [cursor=pointer]
+                  - generic [ref=e486] [cursor=pointer]
+                  - generic [ref=e493] [cursor=pointer]: "?"
+                - generic [ref=e500]: Tinted tab
+              - generic [ref=e501]:
+                - generic [ref=e502]:
+                  - generic [ref=e503] [cursor=pointer]
+                  - generic [ref=e510] [cursor=pointer]
+                  - generic [ref=e517] [cursor=pointer]: "?"
+                - generic [ref=e524]: Ring
+            - generic [ref=e525]:
+              - generic [ref=e526]: Work
+              - generic [ref=e528]: Personal
+              - generic [ref=e530]: Client
+        - article [ref=e532]:
+          - heading "Menu bar" [level=3] [ref=e533]
+          - paragraph [ref=e534]: A live count from anywhere, in Compact, Full or Icon Only. Click it for every agent.
+          - generic [ref=e536]:
+            - generic [ref=e537]:
+              - generic [ref=e538]:
+                - generic [ref=e539]: ●1
+                - generic [ref=e540]: ●1
+                - generic [ref=e541]: ●2
+              - generic [ref=e542]: Fri 13 Nov 01:58
+            - generic [ref=e551]:
+              - generic [ref=e552]:
+                - generic [ref=e553]: "?"
+                - generic [ref=e558]:
+                  - generic [ref=e559]: Fix session refresh bug
+                  - generic [ref=e560]:
+                    - text: Waiting on you
+                    - emphasis [ref=e561]: · 1m
+                  - emphasis [ref=e563]: Edit src/auth/session.ts?
+                  - generic [ref=e564]: Personal · ~/code/web · fix/session
+              - generic [ref=e572]:
+                - generic [ref=e573]: Rate limiting for login
+                - generic [ref=e574]:
+                  - text: Working
+                  - emphasis [ref=e575]: · 1m 12s
+                - emphasis [ref=e577]: "Bash: npm test -- login"
+                - generic [ref=e578]: Work · ~/code/api
+              - separator [ref=e580]
+              - generic [ref=e581]: Menu Bar Style ▸
+            - generic [ref=e582]: Compact
+        - article [ref=e583]:
+          - heading "A dock icon that cares" [level=3] [ref=e584]
+          - paragraph [ref=e585]: It takes the colour and face of the agent that needs you most, with a badge for those waiting or done.
+          - generic [ref=e586]:
+            - generic [ref=e587]: "0"
+            - generic [ref=e599]: Working
+    - generic [ref=e601]:
+      - generic [ref=e602]:
+        - generic [ref=e603]: Work alongside them
+        - heading "Watch them build. Check what they changed." [level=2] [ref=e604]: Watch them build.Check what they changed.
+        - paragraph [ref=e605]: See every agent at once, review their changes like a pull request, and watch your app in a browser they can drive.
+      - generic [ref=e606]:
+        - article [ref=e607]:
+          - heading "A browser your agents can use" [level=3] [ref=e608]
+          - paragraph [ref=e609]:
+            - text: "Your dev server beside the terminal, with Chrome's DevTools docked under it. Agents click, type and read the console through MCP, and you watch: the page glows and their cursor shows every click."
+            - generic [ref=e610]: ⌘⇧B
+          - generic "KinTerm's browser while an agent clicks a button" [ref=e612]:
+            - generic [ref=e613]:
+              - generic [ref=e614]: ‹ › ↻
+              - generic [ref=e615]: localhost:3000
+              - generic [ref=e616]: Agent
+            - generic [ref=e617]:
+              - heading "Hello from the dev server" [level=5] [ref=e618]
+              - generic [ref=e619]:
+                - generic [ref=e620]: Sign up
+                - generic [ref=e621]: Email
+              - img [aria-hidden] [ref=e623]: Agent
+            - generic [ref=e625]:
+              - generic [ref=e626]: Elements
+              - generic [ref=e627]: Console
+              - generic [ref=e628]: Network
+              - generic [ref=e629]: Performance
+        - article [ref=e630]:
+          - heading "Grid View" [level=3] [ref=e631]
+          - paragraph [ref=e632]:
+            - text: Every tab as a live tile, so all your agents are on screen.
+            - generic [ref=e633]: ⌘⇧E
+        - article [ref=e652]:
+          - heading "Review Changes" [level=3] [ref=e653]
+          - paragraph [ref=e654]:
+            - text: What an agent changed, as GitHub-style diffs. Revert a hunk, or comment and send it back.
+            - generic [ref=e655]: ⌘⇧R
+          - generic [aria-hidden] [ref=e657]:
+            - generic [ref=e659]: −
+            - generic [ref=e660]: −
+            - generic [ref=e661]: +
+            - generic [ref=e662]: +
+            - generic [ref=e663]: +
+        - article [ref=e665]:
+          - heading "One click to connect" [level=3] [ref=e666]
+          - paragraph [ref=e667]: The Setup Assistant installs the KinTerm skill, so Claude Code knows about all this, and gives Claude Code and Codex the browser's tools. Nothing loads until you use it.
+          - generic "Connect Agents in the Setup Assistant" [ref=e669]:
+            - generic [ref=e670]:
+              - text: ✓ KinTerm skill
+              - code [ref=e671]: ~/.claude/skills/kinterm
+            - generic [ref=e672]:
+              - text: ✓ Browser tools for Claude Code
+              - code [ref=e673]: kinterm-browser mcp
+            - generic [ref=e674]:
+              - text: ✓ Browser tools for Codex
+              - code [ref=e675]: kinterm-browser mcp
+            - generic [ref=e676]: Connect Agents
+    - generic [ref=e678]:
+      - generic [ref=e679]:
+        - generic [ref=e680]: For builders
+        - heading "Any agent can wear a face." [level=2] [ref=e681]: Any agent canwear a face.
+        - paragraph [ref=e682]:
+          - text: Claude Code works out of the box. Anything else is one
+          - code [ref=e683]: printf
+          - text: "away: KinTerm listens for"
+          - code [ref=e684]: OSC 7501
+          - text: ", an open status protocol."
+        - generic [ref=e685]:
+          - button "idle" [ref=e686] [cursor=pointer]
+          - button "working" [ref=e688] [cursor=pointer]
+          - button "blocked" [ref=e690] [cursor=pointer]
+          - button "done" [ref=e692] [cursor=pointer]
+          - button "error" [ref=e694] [cursor=pointer]
+      - generic [ref=e696]:
+        - generic [ref=e701]:
+          - generic [ref=e702] [cursor=pointer]
+          - generic [ref=e708] [cursor=pointer]
+        - generic [ref=e715]: $
+    - generic [ref=e718]:
+      - generic [ref=e729]: KinTerm for macOS
+      - heading "Bring your kin home." [level=2] [ref=e730]
+      - paragraph [ref=e731]: Free for macOS 13 and later.
+      - generic [ref=e732]:
+        - link "Download for macOS" [ref=e733] [cursor=pointer]:
+          - /url: https://github.com/lakpriya1s/kinterm/releases/latest/download/KinTerm.dmg
+        - link "Star on GitHub" [ref=e734] [cursor=pointer]:
+          - /url: https://github.com/lakpriya1s/kinterm
+  - contentinfo [ref=e735]:
+    - generic [ref=e736]:
+      - link "KinTerm" [ref=e737] [cursor=pointer]:
+        - /url: "#top"
+      - paragraph [ref=e748]:
+        - text: The terminal for AI coding agents like Claude Code. Free and open source, built on
+        - link "Ghostty" [ref=e749] [cursor=pointer]:
+          - /url: https://ghostty.org
+        - text: .
+    - navigation [ref=e750]:
+      - link "GitHub" [ref=e751] [cursor=pointer]:
+        - /url: https://github.com/lakpriya1s/kinterm
+      - link "Releases" [ref=e752] [cursor=pointer]:
+        - /url: https://github.com/lakpriya1s/kinterm/releases
+      - link "License" [ref=e753] [cursor=pointer]:
+        - /url: https://github.com/lakpriya1s/kinterm/blob/main/LICENSE
+  - status [ref=e754]:
+    - generic [ref=e755]: z
+    - generic [ref=e760]: Shh. They dozed off.
