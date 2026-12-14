@@ -12,7 +12,9 @@
 #import <objc/runtime.h>
 
 #include <algorithm>
+#include <cstring>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 
@@ -21,7 +23,10 @@
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_devtools_message_observer.h"
+#include "include/cef_download_handler.h"
+#include "include/cef_permission_handler.h"
 #include "include/cef_parser.h"
+#include "include/cef_request_handler.h"
 #include "include/wrapper/cef_library_loader.h"
 
 #define KT_EXPORT extern "C" __attribute__((visibility("default")))
@@ -38,6 +43,8 @@ enum {
   KT_EVENT_DEVTOOLS = 7,       // a: DevTools open
   KT_EVENT_TARGET = 8,         // value: the page's DevTools target id
   KT_EVENT_PICK = 9,           // value: a message from KinTerm's element picker
+  KT_EVENT_DOWNLOAD = 10,      // value: a download, as JSON (see KTClient::EmitDownload)
+  KT_EVENT_NEW_TAB = 11,       // value: a URL to open in a new tab, a: 1 to switch to it
 };
 
 // Console messages starting with this are from KinTerm's element picker
@@ -332,6 +339,46 @@ class KTDevToolsClient : public CefClient, public CefLifeSpanHandler, public Cef
   IMPLEMENT_REFCOUNTING(KTDevToolsClient);
 };
 
+// MARK: - Downloads
+
+// Where downloads go: the Downloads folder, as in Chrome, without asking.
+// Paths handed out but not finished yet, so two downloads of the same name
+// at once don't get the same file.
+static std::set<std::string> g_download_paths;
+
+// A file in the Downloads folder for name that nothing is using: "name.ext",
+// else "name (1).ext", "name (2).ext"…
+static std::string DownloadPath(const std::string& suggested) {
+  NSString* folder = NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory, NSUserDomainMask, YES).firstObject;
+  if (!folder) folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Downloads"];
+  [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+
+  // Only a name: never a path out of the folder.
+  NSString* name = [NSString stringWithUTF8String:suggested.c_str()].lastPathComponent;
+  name = [name stringByReplacingOccurrencesOfString:@":" withString:@"-"];
+  if (name.length == 0 || [name isEqualToString:@"."] || [name isEqualToString:@".."]) {
+    name = @"download";
+  } else if ([name hasPrefix:@"."]) {
+    // Not a hidden file nobody would find.
+    name = [@"download" stringByAppendingString:name];
+  }
+  NSString* stem = name.stringByDeletingPathExtension;
+  NSString* extension = name.pathExtension;
+  for (int n = 0; n < 10000; n++) {
+    NSString* candidate = n == 0 ? name : [NSString stringWithFormat:@"%@ (%d)", stem, n];
+    if (n > 0 && extension.length) candidate = [candidate stringByAppendingPathExtension:extension];
+    NSString* path = [folder stringByAppendingPathComponent:candidate];
+    std::string full = path.fileSystemRepresentation;
+    if (g_download_paths.count(full)) continue;
+    if ([NSFileManager.defaultManager fileExistsAtPath:path]) continue;
+    // Chromium writes to "<name>.crdownload" until it's done.
+    if ([NSFileManager.defaultManager fileExistsAtPath:[path stringByAppendingString:@".crdownload"]]) continue;
+    g_download_paths.insert(full);
+    return full;
+  }
+  return "";
+}
+
 // MARK: - A browser
 
 class KTClient : public CefClient,
@@ -339,6 +386,9 @@ class KTClient : public CefClient,
                  public CefLifeSpanHandler,
                  public CefLoadHandler,
                  public CefKeyboardHandler,
+                 public CefDownloadHandler,
+                 public CefPermissionHandler,
+                 public CefRequestHandler,
                  public CefDevToolsMessageObserver {
  public:
   KTClient(kt_event_fn fn, void* context, std::string pending_url)
@@ -348,6 +398,9 @@ class KTClient : public CefClient,
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
 
   CefRefPtr<CefBrowser> browser() const { return browser_; }
 
@@ -389,6 +442,12 @@ class KTClient : public CefClient,
   }
 
   void Edit(int command) { RunEdit(browser_, command); }
+
+  // Stop a download that's under way.
+  void CancelDownload(uint32_t id) {
+    auto it = downloads_.find(id);
+    if (it != downloads_.end()) it->second->Cancel();
+  }
 
   // Run a DevTools Protocol method on the page, in KinTerm's own DevTools
   // session: what it sets (device emulation, say) lasts across loads and
@@ -452,9 +511,38 @@ class KTClient : public CefClient,
                      const CefPopupFeatures& popupFeatures, CefWindowInfo& windowInfo,
                      CefRefPtr<CefClient>& client, CefBrowserSettings& settings,
                      CefRefPtr<CefDictionaryValue>& extra_info, bool* no_javascript_access) override {
-    // One page per browser: links that would open a window open here.
-    if (!target_url.empty()) browser->GetMainFrame()->LoadURL(target_url);
+    // KinTerm shows pages only in its own views, so Chromium makes no
+    // window. A link or window.open from a click opens a tab in KinTerm's
+    // browser (without the opener: window.opener is null there); one
+    // without a click opens here, as there's no tab bar to vet it.
+    if (target_url.empty()) return true;
+    if (fn_ && user_gesture) {
+      bool background = target_disposition == CEF_WOD_NEW_BACKGROUND_TAB;
+      Emit(KT_EVENT_NEW_TAB, target_url.ToString().c_str(), background ? 0 : 1, 0);
+    } else {
+      browser->GetMainFrame()->LoadURL(target_url);
+    }
     return true;
+  }
+
+  // CefRequestHandler
+
+  // ⌘-click or middle-click on a link: a tab in the background (⇧ as well:
+  // in front), as in Chrome.
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& target_url,
+                        WindowOpenDisposition target_disposition, bool user_gesture) override {
+    switch (target_disposition) {
+      case CEF_WOD_NEW_FOREGROUND_TAB:
+      case CEF_WOD_NEW_BACKGROUND_TAB:
+      case CEF_WOD_NEW_WINDOW:
+      case CEF_WOD_NEW_POPUP:
+        if (!fn_ || target_url.empty()) return false;
+        Emit(KT_EVENT_NEW_TAB, target_url.ToString().c_str(),
+             target_disposition == CEF_WOD_NEW_BACKGROUND_TAB ? 0 : 1, 0);
+        return true;
+      default:
+        return false;
+    }
   }
 
   bool DoClose(CefRefPtr<CefBrowser> browser) override {
@@ -531,6 +619,90 @@ class KTClient : public CefClient,
     return [[NSApp mainMenu] performKeyEquivalent:ns_event];
   }
 
+  // CefDownloadHandler
+
+  // Without this Chromium (Alloy style) cancels every download. Each goes
+  // to the Downloads folder; KinTerm is told how it's going.
+  bool OnBeforeDownload(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> download_item,
+                        const CefString& suggested_name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
+    std::string path = DownloadPath(suggested_name.ToString());
+    if (path.empty()) return false;  // Canceled.
+    paths_[download_item->GetId()] = path;
+    callback->Continue(path, false);
+    EmitDownload(download_item, path, "progress");
+    return true;
+  }
+
+  void OnDownloadUpdated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> download_item,
+                         CefRefPtr<CefDownloadItemCallback> callback) override {
+    uint32_t id = download_item->GetId();
+    auto path = paths_.find(id);
+    // Updates come before OnBeforeDownload too; there's nothing to show yet.
+    if (path == paths_.end()) return;
+    const char* state = download_item->IsComplete()      ? "complete"
+                        : download_item->IsCanceled()    ? "canceled"
+                        : download_item->IsInterrupted() ? "failed"
+                                                         : "progress";
+    std::string full = download_item->GetFullPath().ToString();
+    EmitDownload(download_item, full.empty() ? path->second : full, state);
+    if (strcmp(state, "progress") == 0) {
+      downloads_[id] = callback;
+    } else {
+      g_download_paths.erase(path->second);
+      downloads_.erase(id);
+      paths_.erase(path);
+    }
+  }
+
+  // CefPermissionHandler
+
+  // A page that downloaded a file starts another without you clicking
+  // (a "download all" button, say): Chrome asks first, and so does
+  // KinTerm, in a sheet on the page's window. Chrome remembers the answer
+  // for the site. Other permission prompts get Chromium's default.
+  bool OnShowPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id, const CefString& requesting_origin,
+                              uint32_t requested_permissions,
+                              CefRefPtr<CefPermissionPromptCallback> callback) override {
+    if (requested_permissions != CEF_PERMISSION_TYPE_MULTIPLE_DOWNLOADS) return false;
+    NSView* view = CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(browser->GetHost()->GetWindowHandle());
+    NSWindow* window = view.window;
+    if (!window || window.attachedSheet) {
+      callback->Continue(CEF_PERMISSION_RESULT_DISMISS);
+      return true;
+    }
+    NSString* origin = [NSString stringWithUTF8String:requesting_origin.ToString().c_str()];
+    NSURL* url = [NSURL URLWithString:origin];
+    NSString* host = url.host ?: origin;
+    if (url.host && url.port) host = [NSString stringWithFormat:@"%@:%@", host, url.port];
+
+    NSAlert* alert = [[NSAlert alloc] init];
+    alert.messageText = [NSString stringWithFormat:@"%@ wants to download several files", host];
+    alert.informativeText = @"It started more downloads without a click. They go to your Downloads folder.";
+    [alert addButtonWithTitle:@"Allow"];
+    [alert addButtonWithTitle:@"Block"];
+    prompts_[prompt_id] = alert;
+    CefRefPtr<KTClient> self(this);
+    [alert beginSheetModalForWindow:window
+                  completionHandler:^(NSModalResponse response) {
+                    // Gone already: dismissed by Chromium (OnDismissPermissionPrompt).
+                    if (!self->prompts_.erase(prompt_id)) return;
+                    callback->Continue(response == NSAlertFirstButtonReturn ? CEF_PERMISSION_RESULT_ACCEPT
+                                                                            : CEF_PERMISSION_RESULT_DENY);
+                    ScheduleWork(0);
+                  }];
+    return true;
+  }
+
+  void OnDismissPermissionPrompt(CefRefPtr<CefBrowser> browser, uint64_t prompt_id,
+                                 cef_permission_request_result_t result) override {
+    auto it = prompts_.find(prompt_id);
+    if (it == prompts_.end()) return;
+    NSAlert* alert = it->second;
+    prompts_.erase(it);
+    NSWindow* sheet = alert.window;
+    [sheet.sheetParent endSheet:sheet];
+  }
+
   // CefDevToolsMessageObserver
 
   void OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser, int message_id, bool success, const void* result,
@@ -553,6 +725,25 @@ class KTClient : public CefClient,
     if (fn_) fn_(context_, kind, value, a, b);
   }
 
+  // {"id", "path", "url", "received", "total" (-1 unknown), "state":
+  // progress | complete | canceled | failed}
+  void EmitDownload(CefRefPtr<CefDownloadItem> item, const std::string& path, const char* state) {
+    if (!fn_) return;
+    CefRefPtr<CefDictionaryValue> info = CefDictionaryValue::Create();
+    info->SetInt("id", (int)item->GetId());
+    info->SetString("path", path);
+    info->SetString("url", item->GetURL());
+    // Doubles: byte counts can pass what an int holds.
+    info->SetDouble("received", (double)item->GetReceivedBytes());
+    int64_t total = item->GetTotalBytes();
+    info->SetDouble("total", total > 0 ? (double)total : -1);
+    info->SetString("state", state);
+    CefRefPtr<CefValue> value = CefValue::Create();
+    value->SetDictionary(info);
+    std::string json = CefWriteJSON(value, JSON_WRITER_DEFAULT).ToString();
+    Emit(KT_EVENT_DOWNLOAD, json.c_str(), 0, 0);
+  }
+
   kt_event_fn fn_;
   void* context_;
   std::string pending_url_;
@@ -562,6 +753,11 @@ class KTClient : public CefClient,
   CefRefPtr<CefRegistration> devtools_observer_;
   int target_info_id_ = -1;
   bool has_target_id_ = false;
+  // Downloads under way: where each goes, and how to cancel it.
+  std::map<uint32_t, std::string> paths_;
+  std::map<uint32_t, CefRefPtr<CefDownloadItemCallback>> downloads_;
+  // "Download several files?" sheets on screen.
+  std::map<uint64_t, NSAlert*> prompts_;
 
   IMPLEMENT_REFCOUNTING(KTClient);
 };
@@ -722,6 +918,15 @@ KT_EXPORT int kt_browser_devtools(void* handle, const char* method, const char* 
   bool sent = client->DevToolsMethod(method, params ? params : "");
   ScheduleWork(0);
   return sent ? 1 : 0;
+}
+
+// Cancel a download (its id from KT_EVENT_DOWNLOAD). Reported with
+// KT_EVENT_DOWNLOAD, state "canceled".
+KT_EXPORT void kt_browser_cancel_download(void* handle, int id) {
+  if (auto* client = AsClient(handle)) {
+    client->CancelDownload((uint32_t)id);
+    ScheduleWork(0);
+  }
 }
 
 KT_EXPORT void kt_browser_close_devtools(void* handle) {

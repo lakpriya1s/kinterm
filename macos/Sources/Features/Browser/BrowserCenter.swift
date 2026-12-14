@@ -12,18 +12,19 @@ import SwiftUI
 final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     static let shared = BrowserCenter()
 
-    /// Browsers beside a tab's terminal, by tab.
-    @Published private(set) var panels: [ObjectIdentifier: BrowserPage] = [:]
+    /// Browsers beside a tab's terminal, by tab. Each browser has tabs of
+    /// its own (BrowserTabs).
+    @Published private(set) var panels: [ObjectIdentifier: BrowserTabs] = [:]
 
     /// Browser tiles, by grid (tab group), in the order they were opened.
-    @Published private(set) var gridPages: [ObjectIdentifier: [BrowserPage]] = [:]
+    @Published private(set) var gridBrowsers: [ObjectIdentifier: [BrowserTabs]] = [:]
 
-    /// The tab each browser tile was opened for, by page.
+    /// The tab each browser tile was opened for, by browser.
     private var gridOwners: [ObjectIdentifier: Weak<BaseTerminalController>] = [:]
 
     /// Browsers popped out into windows of their own, with the tab they
     /// came from (where they go back to).
-    private var windows: [ObjectIdentifier: (page: BrowserPage, window: NSWindow, from: Weak<BaseTerminalController>)] = [:]
+    private var windows: [ObjectIdentifier: (browser: BrowserTabs, window: NSWindow, from: Weak<BaseTerminalController>)] = [:]
     private var titleWatchers: [ObjectIdentifier: AnyCancellable] = [:]
 
     @Published var panelWidth: CGFloat = {
@@ -51,6 +52,14 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     private var lastURL: String {
         UserDefaults.standard.string(forKey: "BrowserLastURL") ?? "about:blank"
     }
+
+    /// What the browsers downloaded since KinTerm started, newest first,
+    /// from every browser. Not kept across launches: the files are in the
+    /// Downloads folder.
+    @Published private(set) var downloads: [BrowserDownload] = []
+
+    /// The browser each download came from, to cancel it.
+    private var downloadPages: [UInt32: Weak<BrowserPage>] = [:]
 
     private var menuItem: NSMenuItem?
 
@@ -94,6 +103,7 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     @MainActor
     private static func handleEditKey(_ event: NSEvent) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if handleTabKey(event, mods: mods) { return true }
         guard mods == [.command] || mods == [.command, .shift],
               let key = event.charactersIgnoringModifiers?.lowercased(),
               let window = event.window, window.isKeyWindow,
@@ -146,6 +156,31 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         return NSApp.sendAction(action, to: text, from: nil)
     }
 
+    /// Tab keys, while a page or its address field has the keyboard, as in
+    /// Safari and Chrome: ⌘T a new tab, ⌘W closes the tab (the last one
+    /// closes the browser), ⌘⇧] and ⌃Tab the next tab, ⌘⇧[ and ⌃⇧Tab the
+    /// one before. Elsewhere these keys stay the terminal's.
+    @MainActor
+    private static func handleTabKey(_ event: NSEvent, mods: NSEvent.ModifierFlags) -> Bool {
+        guard let window = event.window, window.isKeyWindow,
+              let responder = window.firstResponder as? NSView else { return false }
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        let isTab = event.keyCode == 48
+        let action: ((BrowserPage) -> Void)?
+        switch (mods, key) {
+        case ([.command], "t"): action = { $0.tabs?.newTab() }
+        case ([.command], "w"): action = { shared.closeTab($0) }
+        case ([.command, .shift], "}"), ([.command, .shift], "]"): action = { $0.tabs?.selectNext(1) }
+        case ([.command, .shift], "{"), ([.command, .shift], "["): action = { $0.tabs?.selectNext(-1) }
+        case ([.control], _) where isTab: action = { $0.tabs?.selectNext(1) }
+        case ([.control, .shift], _) where isTab: action = { $0.tabs?.selectNext(-1) }
+        default: action = nil
+        }
+        guard let action, let page = focusedPage(responder) else { return false }
+        action(page)
+        return true
+    }
+
     /// The page whose content or address field has the keyboard. Not
     /// docked DevTools: Chromium handles keys there.
     @MainActor
@@ -171,22 +206,27 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
 
     // MARK: Agents
 
-    /// The tab a page belongs to: the one it's beside, the one it popped
+    /// The tab a browser belongs to: the one it's beside, the one it popped
     /// out of, or the one a grid tile was opened for.
     @MainActor
-    func owner(of page: BrowserPage) -> BaseTerminalController? {
+    func owner(of browser: BrowserTabs) -> BaseTerminalController? {
         let controllers = NSApp.windows.compactMap { $0.windowController as? BaseTerminalController }
-        if let key = panels.first(where: { $0.value === page })?.key {
+        if let key = panels.first(where: { $0.value === browser })?.key {
             return controllers.first { ObjectIdentifier($0) == key }
         }
-        if let entry = windows[ObjectIdentifier(page)] { return entry.from.value }
-        if let owner = gridOwners[ObjectIdentifier(page)]?.value { return owner }
-        if let key = gridKey(of: page) {
+        if let entry = windows[ObjectIdentifier(browser)] { return entry.from.value }
+        if let owner = gridOwners[ObjectIdentifier(browser)]?.value { return owner }
+        if let key = gridKey(of: browser) {
             for window in NSApp.windows where Self.gridKey(window) == key && TerminalGridModel.shared.isActive(for: window) {
                 if let focused = TerminalGridModel.shared.focusedController(in: window) { return focused }
             }
         }
         return nil
+    }
+
+    @MainActor
+    func owner(of page: BrowserPage) -> BaseTerminalController? {
+        page.tabs.flatMap { owner(of: $0) }
     }
 
     /// The tab a terminal is in, from its KINTERM_SURFACE_ID.
@@ -200,14 +240,21 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         return nil
     }
 
-    /// The browser a tab's agents use: its tile in Grid View, the panel
-    /// beside it, or the one that popped out of it. Never another tab's.
+    /// A terminal tab's browser: its tile in Grid View, the panel beside
+    /// it, or the one that popped out of it. Never another tab's.
+    @MainActor
+    func browser(for controller: BaseTerminalController) -> BrowserTabs? {
+        if let window = controller.gridWindow ?? controller.window,
+           let browser = gridBrowser(of: controller, in: window) { return browser }
+        if let browser = panel(for: controller) { return browser }
+        return windows.values.first { $0.from.value === controller }?.browser
+    }
+
+    /// The page a terminal tab's agents use: the browser tab they're on (see
+    /// BrowserTabs.agentPage).
     @MainActor
     func page(for controller: BaseTerminalController) -> BrowserPage? {
-        if let window = controller.gridWindow ?? controller.window,
-           let page = gridPage(of: controller, in: window) { return page }
-        if let page = panelPage(for: controller) { return page }
-        return windows.values.first { $0.from.value === controller }?.page
+        browser(for: controller)?.agentTab
     }
 
     /// Type text into the prompt of the agent in the page's tab, without
@@ -228,31 +275,65 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         UserDefaults.standard.set(url, forKey: "BrowserLastURL")
     }
 
+    // MARK: Tabs
+
+    /// A browser's tabs changed: which is in front, or how many. In a grid
+    /// the selected tab's DevTools are a tile, so the grid lays out again.
+    @MainActor
+    func tabsChanged(_ browser: BrowserTabs) {
+        objectWillChange.send()
+        if gridKey(of: browser) != nil { gridChanged() }
+    }
+
+    /// Close a tab; the last one closes its browser, wherever it is.
+    @MainActor
+    func closeTab(_ page: BrowserPage) {
+        guard let browser = page.tabs else { return }
+        if browser.pages.count > 1 {
+            browser.close(page)
+            return
+        }
+        if let entry = windows[ObjectIdentifier(browser)] {
+            entry.window.close()
+        } else if gridKey(of: browser) != nil {
+            closeGridTile(browser)
+        } else if let controller = owner(of: browser) {
+            hidePanel(for: controller)
+        }
+    }
+
+    /// The browser whose page or address field has the keyboard.
+    @MainActor
+    static func focusedBrowser(in window: NSWindow) -> BrowserTabs? {
+        guard let responder = window.firstResponder as? NSView else { return nil }
+        return focusedPage(responder)?.tabs
+    }
+
     // MARK: Panels
 
-    func panelPage(for controller: BaseTerminalController?) -> BrowserPage? {
+    func panel(for controller: BaseTerminalController?) -> BrowserTabs? {
         guard let controller else { return nil }
         return panels[ObjectIdentifier(controller)]
     }
 
     @MainActor
     @discardableResult
-    func showPanel(for controller: BaseTerminalController, url: String? = nil, focus: Bool = true) -> BrowserPage {
-        let page = panels[ObjectIdentifier(controller)] ?? {
-            let page = BrowserPage(url: url ?? lastURL)
-            panels[ObjectIdentifier(controller)] = page
-            return page
+    func showPanel(for controller: BaseTerminalController, url: String? = nil, focus: Bool = true) -> BrowserTabs {
+        let browser = panels[ObjectIdentifier(controller)] ?? {
+            let browser = BrowserTabs(url: url ?? lastURL)
+            panels[ObjectIdentifier(controller)] = browser
+            return browser
         }()
-        if let url, url != page.url { page.load(url) }
-        if focus { focusLater(page, addressIfBlank: true) }
-        return page
+        if let url, url != browser.agentTab.url { browser.agentTab.load(url) }
+        if focus { focusLater(browser.selected, addressIfBlank: true) }
+        return browser
     }
 
     @MainActor
     func hidePanel(for controller: BaseTerminalController, byUser: Bool = true) {
-        guard let page = panels.removeValue(forKey: ObjectIdentifier(controller)) else { return }
+        guard let browser = panels.removeValue(forKey: ObjectIdentifier(controller)) else { return }
         if byUser { AgentAutoOpen.shared.dismissed(.browser, for: controller) }
-        page.close()
+        browser.closeAll()
         // Give the keyboard back to the terminal.
         if let surface = controller.focusedSurface { controller.focusSurface(surface) }
     }
@@ -264,19 +345,19 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     }
 
     /// The grid a tile is in.
-    private func gridKey(of page: BrowserPage) -> ObjectIdentifier? {
-        gridPages.first { $0.value.contains { $0 === page } }?.key
+    private func gridKey(of browser: BrowserTabs) -> ObjectIdentifier? {
+        gridBrowsers.first { $0.value.contains { $0 === browser } }?.key
     }
 
     /// The window's grid browser tiles, in tile order.
-    func gridPages(for window: NSWindow?) -> [BrowserPage] {
+    func gridBrowsers(for window: NSWindow?) -> [BrowserTabs] {
         guard let window, TerminalGridModel.shared.isActive(for: window) else { return [] }
-        return gridPages[Self.gridKey(window)] ?? []
+        return gridBrowsers[Self.gridKey(window)] ?? []
     }
 
     /// The tab's browser tile in the window's grid, if it has one.
-    func gridPage(of controller: BaseTerminalController, in window: NSWindow?) -> BrowserPage? {
-        gridPages(for: window).first { gridOwners[ObjectIdentifier($0)]?.value === controller }
+    func gridBrowser(of controller: BaseTerminalController, in window: NSWindow?) -> BrowserTabs? {
+        gridBrowsers(for: window).first { gridOwners[ObjectIdentifier($0)]?.value === controller }
     }
 
     private func gridChanged() {
@@ -286,18 +367,18 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         AgentTabBarModel.setNeedsRefresh()
     }
 
-    private func addGridTile(_ page: BrowserPage, for controller: BaseTerminalController, in window: NSWindow) {
-        gridPages[Self.gridKey(window), default: []].append(page)
-        gridOwners[ObjectIdentifier(page)] = Weak(controller)
+    private func addGridTile(_ browser: BrowserTabs, for controller: BaseTerminalController, in window: NSWindow) {
+        gridBrowsers[Self.gridKey(window), default: []].append(browser)
+        gridOwners[ObjectIdentifier(browser)] = Weak(controller)
         gridChanged()
     }
 
-    /// Take a tile out of its grid, without closing its page.
-    private func removeGridTile(_ page: BrowserPage) {
-        guard let key = gridKey(of: page) else { return }
-        let rest = gridPages[key]?.filter { $0 !== page } ?? []
-        gridPages[key] = rest.isEmpty ? nil : rest
-        gridOwners[ObjectIdentifier(page)] = nil
+    /// Take a tile out of its grid, without closing its pages.
+    private func removeGridTile(_ browser: BrowserTabs) {
+        guard let key = gridKey(of: browser) else { return }
+        let rest = gridBrowsers[key]?.filter { $0 !== browser } ?? []
+        gridBrowsers[key] = rest.isEmpty ? nil : rest
+        gridOwners[ObjectIdentifier(browser)] = nil
         gridChanged()
     }
 
@@ -306,41 +387,41 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     @MainActor
     @discardableResult
     func openGridTile(for controller: BaseTerminalController, in window: NSWindow,
-                      url: String? = nil, focus: Bool = true) -> BrowserPage {
-        let page = gridPage(of: controller, in: window) ?? {
-            let page = BrowserPage(url: url ?? lastURL)
-            addGridTile(page, for: controller, in: window)
-            return page
+                      url: String? = nil, focus: Bool = true) -> BrowserTabs {
+        let browser = gridBrowser(of: controller, in: window) ?? {
+            let browser = BrowserTabs(url: url ?? lastURL)
+            addGridTile(browser, for: controller, in: window)
+            return browser
         }()
-        if let url, url != page.url { page.load(url) }
-        if focus { focusLater(page, addressIfBlank: true) }
-        return page
+        if let url, url != browser.agentTab.url { browser.agentTab.load(url) }
+        if focus { focusLater(browser.selected, addressIfBlank: true) }
+        return browser
     }
 
     /// Close a grid tile and give the keyboard back to the tab it was for.
     /// Closed by the user, it stops the browser opening by itself for the
     /// tab's agent session; an agent closing it (`byUser: false`) doesn't.
     @MainActor
-    func closeGridTile(_ page: BrowserPage, byUser: Bool = true) {
-        let owner = gridOwners[ObjectIdentifier(page)]?.value
-        if byUser { AgentAutoOpen.shared.dismissed(.browser, for: owner ?? self.owner(of: page)) }
-        removeGridTile(page)
-        page.close()
+    func closeGridTile(_ browser: BrowserTabs, byUser: Bool = true) {
+        let owner = gridOwners[ObjectIdentifier(browser)]?.value
+        if byUser { AgentAutoOpen.shared.dismissed(.browser, for: owner ?? self.owner(of: browser)) }
+        removeGridTile(browser)
+        browser.closeAll()
         if let owner { TerminalGridModel.shared.focus(owner) }
     }
 
     /// The grid's tile left the screen: if that's because the grid closed,
     /// close its browser too, so it doesn't run unseen.
     @MainActor
-    func gridTileDisappeared(_ page: BrowserPage) {
+    func gridTileDisappeared(_ browser: BrowserTabs) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let key = self.gridKey(of: page) else { return }
+            guard let self, let key = self.gridKey(of: browser) else { return }
             let stillShown = NSApp.windows.contains {
                 Self.gridKey($0) == key && TerminalGridModel.shared.isActive(for: $0)
             }
             if !stillShown {
-                self.removeGridTile(page)
-                page.close()
+                self.removeGridTile(browser)
+                browser.closeAll()
             }
         }
     }
@@ -349,7 +430,7 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     /// of their own, so the grid lays out again.
     @MainActor
     func devToolsChanged(_ page: BrowserPage) {
-        guard gridKey(of: page) != nil else { return }
+        guard let browser = page.tabs, gridKey(of: browser) != nil else { return }
         objectWillChange.send()
         gridChanged()
     }
@@ -361,10 +442,21 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     }
 
     /// The browser for a tab: its tile in Grid View, else its panel. Opens
-    /// one if it isn't there.
+    /// one if it isn't there. An address goes to the agents' tab, or with
+    /// `newTab`, to the tab showing it or a new one.
     @MainActor
     @discardableResult
-    func show(for controller: BaseTerminalController, url: String? = nil, focus: Bool = true) -> BrowserPage {
+    func show(for controller: BaseTerminalController, url: String? = nil, focus: Bool = true,
+              newTab: Bool = false) -> BrowserTabs {
+        let existing = browser(for: controller)
+        if newTab, let existing, let url {
+            existing.show(url)
+            return show(for: controller, focus: focus)
+        }
+        if existing != nil, let window = windows.values.first(where: { $0.from.value === controller }) {
+            if let url { window.browser.agentTab.load(url) }
+            return window.browser
+        }
         if inGrid(controller), let window = controller.gridWindow ?? controller.window {
             return openGridTile(for: controller, in: window, url: url, focus: focus)
         }
@@ -375,17 +467,17 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     func toggle(for controller: BaseTerminalController) {
         BrowserEngine.recover()
         if inGrid(controller), let window = controller.gridWindow ?? controller.window {
-            if let page = gridPage(of: controller, in: window) {
-                closeGridTile(page)
+            if let browser = gridBrowser(of: controller, in: window) {
+                closeGridTile(browser)
             } else {
                 openGridTile(for: controller, in: window)
             }
-        } else if panelPage(for: controller) != nil {
+        } else if panel(for: controller) != nil {
             hidePanel(for: controller)
         } else {
             showPanel(for: controller)
         }
-        if page(for: controller) != nil { AgentAutoOpen.shared.reopened(.browser, for: controller) }
+        if browser(for: controller) != nil { AgentAutoOpen.shared.reopened(.browser, for: controller) }
     }
 
     /// The tab browsers open for when nothing says which: the key window's,
@@ -405,8 +497,8 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         return nil
     }
 
-    /// Open a ⌘-clicked link here if it's a local dev server and that's on.
-    /// Returns whether it did.
+    /// Open a ⌘-clicked link here if it's a local dev server and that's on:
+    /// in the tab already showing it, or a new tab. Returns whether it did.
     func openLink(_ url: URL) -> Bool {
         guard opensLocalLinks, BrowserEngine.isInstalled,
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
@@ -416,42 +508,48 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
                 NSWorkspace.shared.open(url)
                 return
             }
-            self.show(for: controller, url: url.absoluteString, focus: false)
+            self.show(for: controller, url: url.absoluteString, focus: false, newTab: true)
         }
         return true
     }
 
-    /// Every open browser, panels and tiles.
+    /// Every open browser: panels, tiles and windows.
+    var allBrowsers: [BrowserTabs] {
+        Array(panels.values) + gridBrowsers.values.flatMap { $0 } + windows.values.map(\.browser)
+    }
+
+    /// Every open page: each browser's tabs.
+    @MainActor
     var allPages: [BrowserPage] {
-        Array(panels.values) + gridPages.values.flatMap { $0 } + windows.values.map(\.page)
+        allBrowsers.flatMap(\.pages)
     }
 
     /// A browser in a window of its own, if there is one: agents use it
     /// when the tab has none beside it.
-    var windowedPage: BrowserPage? {
-        windows.values.max { $0.window.orderedIndex > $1.window.orderedIndex }?.page
+    var windowedBrowser: BrowserTabs? {
+        windows.values.max { $0.window.orderedIndex > $1.window.orderedIndex }?.browser
     }
 
     // MARK: Own window
 
-    func isWindowed(_ page: BrowserPage) -> Bool {
-        windows[ObjectIdentifier(page)] != nil
+    func isWindowed(_ browser: BrowserTabs) -> Bool {
+        windows[ObjectIdentifier(browser)] != nil
     }
 
-    /// Move a panel's or tile's browser into a window of its own. The page
-    /// reopens there at the same address.
+    /// Move a panel's or tile's browser into a window of its own. Its tabs
+    /// reopen there at the same addresses.
     @MainActor
-    func popOut(_ page: BrowserPage) {
-        page.prepareToMove()
+    func popOut(_ browser: BrowserTabs) {
+        browser.prepareToMove()
         var from: BaseTerminalController?
-        if let entry = panels.first(where: { $0.value === page }) {
+        if let entry = panels.first(where: { $0.value === browser }) {
             panels[entry.key] = nil
             from = NSApp.windows.compactMap { $0.windowController as? BaseTerminalController }
                 .first { ObjectIdentifier($0) == entry.key }
         }
-        if gridKey(of: page) != nil {
-            from = gridOwners[ObjectIdentifier(page)]?.value ?? frontController
-            removeGridTile(page)
+        if gridKey(of: browser) != nil {
+            from = gridOwners[ObjectIdentifier(browser)]?.value ?? frontController
+            removeGridTile(browser)
         }
 
         let window = NSWindow(
@@ -463,14 +561,14 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = NSSize(width: 420, height: 320)
         window.tabbingMode = .disallowed
-        window.title = page.displayTitle
+        window.title = browser.selected.displayTitle
         window.contentView = NSHostingView(rootView: BrowserView(
-            page: page,
+            tabs: browser,
             placement: .window,
             close: { [weak window] in window?.close() },
-            popOut: { [weak self, weak page] in
-                guard let self, let page else { return }
-                self.putBack(page)
+            popOut: { [weak self, weak browser] in
+                guard let self, let browser else { return }
+                self.putBack(browser)
             }))
         window.setFrameAutosaveName("KinTermBrowserWindow")
         if !window.setFrameUsingName("KinTermBrowserWindow") {
@@ -481,44 +579,48 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
             }
         }
 
-        let id = ObjectIdentifier(page)
-        windows[id] = (page, window, Weak(from))
-        titleWatchers[id] = page.$title.sink { [weak window, weak page] _ in
-            DispatchQueue.main.async { if let page { window?.title = page.displayTitle } }
-        }
+        let id = ObjectIdentifier(browser)
+        windows[id] = (browser, window, Weak(from))
+        // The window's title is the tab in front's.
+        titleWatchers[id] = browser.$selected
+            .map { page in page.$title.map { _ in page } }
+            .switchToLatest()
+            .sink { [weak window] page in
+                DispatchQueue.main.async { window?.title = page.displayTitle }
+            }
         window.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.async { page.focus() }
+        DispatchQueue.main.async { browser.selected.focus() }
     }
 
     /// Back beside the terminal it came from (or the front one), as a
     /// panel, or as the grid's tile in Grid View.
     @MainActor
-    func putBack(_ page: BrowserPage) {
-        let id = ObjectIdentifier(page)
+    func putBack(_ browser: BrowserTabs) {
+        let id = ObjectIdentifier(browser)
         guard let entry = windows.removeValue(forKey: id) else { return }
         titleWatchers[id] = nil
         guard let controller = entry.from.value ?? frontController else {
             entry.window.close()
-            page.close()
+            browser.closeAll()
             return
         }
-        // Detach the page's view before the window goes, so it isn't
+        // Detach the pages' views before the window goes, so they aren't
         // closed with it.
-        page.prepareToMove()
+        browser.prepareToMove()
         entry.window.contentView = nil
         entry.window.close()
         if inGrid(controller), let window = controller.gridWindow ?? controller.window {
-            if let old = gridPage(of: controller, in: window) {
+            if let old = gridBrowser(of: controller, in: window) {
                 removeGridTile(old)
-                old.close()
+                old.closeAll()
             }
-            addGridTile(page, for: controller, in: window)
+            addGridTile(browser, for: controller, in: window)
         } else {
-            panels[ObjectIdentifier(controller)]?.close()
-            panels[ObjectIdentifier(controller)] = page
+            panels[ObjectIdentifier(controller)]?.closeAll()
+            panels[ObjectIdentifier(controller)] = browser
         }
         controller.window?.makeKeyAndOrderFront(nil)
-        DispatchQueue.main.async { page.focus() }
+        DispatchQueue.main.async { browser.selected.focus() }
     }
 
     @MainActor
@@ -540,26 +642,55 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
             AgentAutoOpen.shared.dismissed(.browser, for: entry.from.value)
             windows[id] = nil
             titleWatchers[id] = nil
-            entry.page.close()
+            entry.browser.closeAll()
             return
         }
         if let controller = window.windowController as? BaseTerminalController {
-            if let page = panels.removeValue(forKey: ObjectIdentifier(controller)) { page.close() }
+            if let browser = panels.removeValue(forKey: ObjectIdentifier(controller)) { browser.closeAll() }
             // A tab's grid tile goes with the tab.
-            for page in gridPages.values.flatMap({ $0 }) where gridOwners[ObjectIdentifier(page)]?.value === controller {
-                removeGridTile(page)
-                page.close()
+            for browser in gridBrowsers.values.flatMap({ $0 }) where gridOwners[ObjectIdentifier(browser)]?.value === controller {
+                removeGridTile(browser)
+                browser.closeAll()
             }
         }
         // The grid's tiles go with the last window of the grid.
         let key = Self.gridKey(window)
         let others = NSApp.windows.filter { $0 !== window && $0.isVisible && Self.gridKey($0) == key }
-        if others.isEmpty, let pages = gridPages.removeValue(forKey: key) {
-            for page in pages {
-                gridOwners[ObjectIdentifier(page)] = nil
-                page.close()
+        if others.isEmpty, let browsers = gridBrowsers.removeValue(forKey: key) {
+            for browser in browsers {
+                gridOwners[ObjectIdentifier(browser)] = nil
+                browser.closeAll()
             }
         }
+    }
+
+    // MARK: Downloads
+
+    @MainActor
+    func downloadChanged(_ download: BrowserDownload, from page: BrowserPage) {
+        if let index = downloads.firstIndex(where: { $0.id == download.id }) {
+            let finished = downloads[index].state == .downloading && download.state == .complete
+            downloads[index] = download
+            if finished { download.finished() }
+        } else {
+            downloads.insert(download, at: 0)
+            downloadPages[download.id] = Weak(page)
+            if download.state == .complete { download.finished() }
+            // The browser it started in shows its list.
+            NotificationCenter.default.post(name: .browserShowDownloads, object: page)
+        }
+        if download.state != .downloading { downloadPages[download.id] = nil }
+    }
+
+    @MainActor
+    func cancel(_ download: BrowserDownload) {
+        guard download.state == .downloading else { return }
+        downloadPages[download.id]?.value?.cancelDownload(id: download.id)
+    }
+
+    /// Take the finished downloads off the list (the files stay).
+    func clearDownloads() {
+        downloads.removeAll { $0.state != .downloading }
     }
 
     // MARK: Menu
@@ -587,9 +718,13 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
         links.target = self
         let agents = NSMenuItem(title: "Let Agents Use the Browser…", action: #selector(connectAgents(_:)), keyEquivalent: "")
         agents.target = self
+        let downloads = NSMenuItem(title: "Downloads", action: #selector(showDownloads(_:)), keyEquivalent: "l")
+        downloads.keyEquivalentModifierMask = [.command, .option]
+        downloads.target = self
         let profile = NSMenuItem(title: "Show Browser Profile in Finder", action: #selector(showProfile(_:)), keyEquivalent: "")
         profile.target = self
-        [address, reload, hardReload, devTools, .separator(), links, agents, .separator(), profile].forEach(submenu.addItem)
+        [address, reload, hardReload, devTools, downloads, .separator(), links, agents, .separator(), profile]
+            .forEach(submenu.addItem)
         options.submenu = submenu
 
         // After Review Changes (⌘⇧R), if it's there.
@@ -614,15 +749,19 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
 
     /// The browser the menu acts on.
     @MainActor
-    private var menuPage: BrowserPage? {
+    private var menuBrowser: BrowserTabs? {
         if let key = NSApp.keyWindow, let entry = windows.values.first(where: { $0.window === key }) {
-            return entry.page
+            return entry.browser
         }
         guard let controller = menuController else { return nil }
         if let window = controller.gridWindow ?? controller.window,
-           let page = gridPage(of: controller, in: window) { return page }
-        return panelPage(for: controller)
+           let browser = gridBrowser(of: controller, in: window) { return browser }
+        return panel(for: controller)
     }
+
+    /// The page the menu acts on: its browser's tab in front.
+    @MainActor
+    private var menuPage: BrowserPage? { menuBrowser?.selected }
 
     @MainActor
     @objc private func toggleFromMenu(_ sender: Any?) {
@@ -633,7 +772,7 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     @MainActor
     @objc private func focusAddress(_ sender: Any?) {
         guard let controller = menuController else { return }
-        let page = menuPage ?? show(for: controller)
+        let page = menuPage ?? show(for: controller).selected
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .browserFocusAddress, object: page)
         }
@@ -652,6 +791,17 @@ final class BrowserCenter: NSObject, ObservableObject, NSMenuItemValidation {
     @MainActor
     @objc private func openDevTools(_ sender: Any?) {
         menuPage?.toggleDevTools()
+    }
+
+    /// The downloads list in the browser in front, or without one, the
+    /// Downloads folder.
+    @MainActor
+    @objc private func showDownloads(_ sender: Any?) {
+        if let page = menuPage {
+            NotificationCenter.default.post(name: .browserShowDownloads, object: page)
+        } else if let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+            NSWorkspace.shared.open(folder)
+        }
     }
 
     @objc private func toggleLocalLinks(_ sender: Any?) {
@@ -708,22 +858,22 @@ struct TerminalSidePanels<Content: View>: View {
                         HStack(spacing: 0) {
                             content()
                                 .frame(minWidth: 0, maxWidth: .infinity)
-                            if let controller, let page = browsers.panelPage(for: controller) {
+                            if let controller, let browser = browsers.panel(for: controller) {
                                 PanelResizeHandle(width: $browsers.panelWidth, defaultWidth: 560)
                                     .zIndex(1)
                                 BrowserView(
-                                    page: page,
+                                    tabs: browser,
                                     close: { [weak controller] in
                                         guard let controller else { return }
                                         Task { @MainActor in BrowserCenter.shared.hidePanel(for: controller) }
                                     },
-                                    popOut: { [weak page] in
-                                        guard let page else { return }
-                                        Task { @MainActor in BrowserCenter.shared.popOut(page) }
+                                    popOut: { [weak browser] in
+                                        guard let browser else { return }
+                                        Task { @MainActor in BrowserCenter.shared.popOut(browser) }
                                     })
                                 .frame(width: PanelResizeHandle.fit(browsers.panelWidth, in: geometry.size.width))
                                 .clipped()
-                                .id(ObjectIdentifier(page))
+                                .id(ObjectIdentifier(browser))
                             }
                         }
                     }

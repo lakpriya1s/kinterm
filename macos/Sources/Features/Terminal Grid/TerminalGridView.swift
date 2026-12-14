@@ -32,14 +32,14 @@ struct TerminalGridView: View {
         case tab(BaseTerminalController)
         case review(BaseTerminalController)
         case markdown(BaseTerminalController)
-        case browser(BrowserPage)
+        case browser(BrowserTabs)
         case devTools(BrowserPage)
 
         private var key: (Int, ObjectIdentifier) {
             switch self {
             case .tab(let controller): return (0, ObjectIdentifier(controller))
             case .review(let controller): return (1, ObjectIdentifier(controller))
-            case .browser(let page): return (2, ObjectIdentifier(page))
+            case .browser(let browser): return (2, ObjectIdentifier(browser))
             case .devTools(let page): return (3, ObjectIdentifier(page))
             case .markdown(let controller): return (4, ObjectIdentifier(controller))
             }
@@ -55,12 +55,15 @@ struct TerminalGridView: View {
     var body: some View {
         let window = controllers.first?.window
         let reviewed = review.gridReviewControllers(for: window)
-        let pages = browsers.gridPages(for: window)
+        let tiles = browsers.gridBrowsers(for: window)
         let readers = markdown.gridTileControllers(for: window)
         let items = controllers.map(Item.tab)
             + reviewed.map(Item.review)
             + readers.map(Item.markdown)
-            + pages.flatMap { page in [Item.browser(page)] + (page.devTools == .docked ? [Item.devTools(page)] : []) }
+            + tiles.flatMap { browser in
+                // The DevTools of the tab in front, as a tile of their own.
+                [Item.browser(browser)] + (browser.selected.devTools == .docked ? [Item.devTools(browser.selected)] : [])
+            }
         let count = items.count
         // As square as possible, wider than tall: 2 → 2×1, 3–4 → 2×2,
         // 5–6 → 3×2, 7–9 → 3×3.
@@ -89,8 +92,8 @@ struct TerminalGridView: View {
                             if let model = markdown.dockedModel(for: controller) {
                                 MarkdownGridTile(model: model, controller: controller, tab: tab(for: controller))
                             }
-                        case .browser(let page):
-                            BrowserGridTile(page: page, tab: browsers.owner(of: page).flatMap(tab(for:)))
+                        case .browser(let browser):
+                            BrowserGridTile(browser: browser, tab: browsers.owner(of: browser).flatMap(tab(for:)))
                         case .devTools(let page):
                             DevToolsGridTile(page: page)
                         }
@@ -287,7 +290,7 @@ private struct MarkdownGridTile: View {
 
 /// A browser tile (⌘⇧B), opened for a tab. See `BrowserCenter`.
 private struct BrowserGridTile: View {
-    @ObservedObject var page: BrowserPage
+    @ObservedObject var browser: BrowserTabs
     let tab: AgentTab?
 
     var body: some View {
@@ -302,11 +305,7 @@ private struct BrowserGridTile: View {
                 if let color = tab?.color {
                     Circle().fill(color).frame(width: 7, height: 7)
                 }
-                Text(page.displayTitle)
-                    .font(.system(size: 11))
-                    .foregroundColor(AgentTabBarColors.cardMuted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                BrowserGridTileTitle(page: browser.selected)
 
                 Spacer(minLength: 4)
 
@@ -314,18 +313,18 @@ private struct BrowserGridTile: View {
                     .font(.system(size: 10))
                     .foregroundColor(AgentTabBarColors.cardMuted)
                 TerminalGridHeaderButton(symbol: "macwindow.on.rectangle", help: "Open Browser in Its Own Window") {
-                    BrowserCenter.shared.popOut(page)
+                    BrowserCenter.shared.popOut(browser)
                 }
                 TerminalGridHeaderButton(symbol: "xmark", help: "Close Browser (⌘⇧B)") {
-                    BrowserCenter.shared.closeGridTile(page)
+                    BrowserCenter.shared.closeGridTile(browser)
                 }
             }
             .padding(.horizontal, 8)
             .frame(height: 24)
             .background(AgentTabBarColors.card)
 
-            BrowserView(page: page, placement: .tile, close: {
-                BrowserCenter.shared.closeGridTile(page)
+            BrowserView(tabs: browser, placement: .tile, close: {
+                BrowserCenter.shared.closeGridTile(browser)
             })
         }
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -333,9 +332,22 @@ private struct BrowserGridTile: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .strokeBorder(AgentTabBarColors.border, lineWidth: 1)
                 .allowsHitTesting(false))
-        .onDisappear { BrowserCenter.shared.gridTileDisappeared(page) }
+        .onDisappear { BrowserCenter.shared.gridTileDisappeared(browser) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Browser")
+    }
+}
+
+/// The title of the browser tile's tab in front.
+private struct BrowserGridTileTitle: View {
+    @ObservedObject var page: BrowserPage
+
+    var body: some View {
+        Text(page.displayTitle)
+            .font(.system(size: 11))
+            .foregroundColor(AgentTabBarColors.cardMuted)
+            .lineLimit(1)
+            .truncationMode(.middle)
     }
 }
 

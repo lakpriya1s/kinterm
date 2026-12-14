@@ -11,7 +11,7 @@ import GhosttyKit
 /// `notify`…) go to `KinTermControl`.
 ///
 /// Requests: `{"cmd": "status" | "open" | "start" | "close" | "reload" |
-/// "back" | "forward" | "devtools" | "window", "url": "…"}`, and `{"cmd": "agent",
+/// "back" | "forward" | "devtools" | "window" | "tab", "url": "…"}`, and `{"cmd": "agent",
 /// "active": true | false}` around an agent's tool calls, which shows its
 /// cursor on the page.
 ///
@@ -161,19 +161,19 @@ final class BrowserControlServer {
         }
         let tab = fromSurface ?? center.frontController
 
+        /// The caller's page: the tab of the browser that agents use (it
+        /// stays theirs while you look at other tabs).
         func page(opening: Bool) -> BrowserPage? {
             guard let controller = tab else { return nil }
-            if let page = center.page(for: controller) {
-                if let url { page.load(url) }
-                return page
-            }
             // Without a terminal to go by, a browser in its own window will do.
-            if fromSurface == nil, let page = center.windowedPage {
+            let browser = center.browser(for: controller) ?? (fromSurface == nil ? center.windowedBrowser : nil)
+            if let browser {
+                let page = browser.claimForAgents()
                 if let url { page.load(url) }
                 return page
             }
             // Agents open the browser without taking the keyboard from you.
-            return opening ? center.show(for: controller, url: url, focus: false) : nil
+            return opening ? center.show(for: controller, url: url, focus: false).claimForAgents() : nil
         }
 
         func fail(_ message: String) -> [String: Any] {
@@ -200,8 +200,12 @@ final class BrowserControlServer {
         case "status":
             reply["running"] = BrowserEngine.isRunning
             if let responding = BrowserEngine.isResponding { reply["responding"] = responding }
+            // Each browser's tabs in order: which is in front, which agents use.
             reply["pages"] = center.allPages.map { page -> [String: Any] in
-                ["url": page.url, "title": page.title, "device": page.device?.json ?? NSNull()]
+                [
+                    "url": page.url, "title": page.title, "device": page.device?.json ?? NSNull(),
+                    "front": page.tabs?.selected === page, "agents": page.tabs?.agentTab === page,
+                ]
             }
 
         case "device":
@@ -221,8 +225,8 @@ final class BrowserControlServer {
             guard let controller = tab else { return fail("No KinTerm window is open.") }
             BrowserEngine.recover()
             if let window = controller.gridWindow ?? controller.window,
-               let page = center.gridPage(of: controller, in: window) {
-                center.closeGridTile(page, byUser: false)
+               let browser = center.gridBrowser(of: controller, in: window) {
+                center.closeGridTile(browser, byUser: false)
             } else {
                 center.hidePanel(for: controller, byUser: false)
             }
@@ -237,9 +241,15 @@ final class BrowserControlServer {
                 page.agentActivity(active)
             }
 
+        case "tab":
+            return Self.tab(request, reply: reply, url: url, controller: tab, fromSurface: fromSurface != nil,
+                            opening: openingPage)
+
         case "window":
-            guard let page = page(opening: false) else { return fail("No browser is open. Run: kinterm-browser open") }
-            if center.isWindowed(page) { center.putBack(page) } else { center.popOut(page) }
+            guard let page = page(opening: false), let browser = page.tabs else {
+                return fail("No browser is open. Run: kinterm-browser open")
+            }
+            if center.isWindowed(browser) { center.putBack(browser) } else { center.popOut(browser) }
             reply["url"] = page.url
 
         case "reload", "back", "forward", "devtools":
@@ -256,6 +266,69 @@ final class BrowserControlServer {
             return fail("Unknown command \(command).")
         }
 
+        reply["ok"] = true
+        return reply
+    }
+
+    /// `{"cmd": "tab"}`: a new tab in front, at `url` or blank, which
+    /// agents then use; or `"action"`: `next`, `prev`, `close` (the tab in
+    /// front), `select` (`"index"`, from 1) or `list`. Replies with the
+    /// browser's `tabs`.
+    @MainActor
+    private static func tab(
+        _ request: [String: Any], reply: [String: Any], url: String?, controller: BaseTerminalController?,
+        fromSurface: Bool, opening: () -> Result<BrowserPage, ControlError>
+    ) -> [String: Any] {
+        var reply = reply
+        func fail(_ message: String) -> [String: Any] {
+            reply["ok"] = false
+            reply["error"] = message
+            return reply
+        }
+        let center = BrowserCenter.shared
+        let action = request["action"] as? String ?? "new"
+        var browser = controller.flatMap { center.browser(for: $0) } ?? (fromSurface ? nil : center.windowedBrowser)
+
+        switch action {
+        case "new":
+            if let open = browser {
+                open.handOver(open.open(url ?? "about:blank", focus: false))
+            } else {
+                // No browser yet: its first tab (at the address).
+                switch opening() {
+                case .success(let page):
+                    browser = page.tabs
+                case .failure(let error):
+                    return fail(error.message)
+                }
+            }
+        case "next", "prev", "close", "select", "list":
+            guard let open = browser else { return fail("No browser is open. Run: kinterm-browser open") }
+            switch action {
+            case "next": open.selectNext(1, focus: false)
+            case "prev": open.selectNext(-1, focus: false)
+            case "close": center.closeTab(open.selected)
+            case "select":
+                let index = (request["index"] as? NSNumber)?.intValue ?? 0
+                guard open.pages.indices.contains(index - 1) else {
+                    return fail("There's no tab \(index): the browser has \(open.pages.count).")
+                }
+                open.select(open.pages[index - 1], focus: false)
+            default: break
+            }
+        default:
+            return fail("Unknown tab action \(action).")
+        }
+
+        if let browser, !browser.pages.isEmpty {
+            reply["url"] = browser.selected.url
+            reply["tabs"] = browser.pages.map { page -> [String: Any] in
+                ["url": page.url, "title": page.title, "front": page === browser.selected,
+                 "agents": page === browser.agentTab]
+            }
+        } else {
+            reply["tabs"] = [[String: Any]]()
+        }
         reply["ok"] = true
         return reply
     }

@@ -1,9 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// A browser: a toolbar over the page.
+/// A browser: its tabs (once there's more than one), a toolbar for the tab
+/// in front, and the page.
 struct BrowserView: View {
-    @ObservedObject var page: BrowserPage
+    @ObservedObject var tabs: BrowserTabs
 
     enum Placement { case panel, tile, window }
 
@@ -12,50 +13,71 @@ struct BrowserView: View {
     /// tile of their own instead of docked under the page.
     var placement: Placement = .panel
 
-    private var docksDevTools: Bool { placement != .tile }
-
-    @ObservedObject private var center = BrowserCenter.shared
-
     let close: () -> Void
 
     /// Into a window of its own, or (from the window) back beside the
     /// terminal.
     var popOut: (() -> Void)?
 
+    @State private var showingDownloads = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if tabs.pages.count > 1 {
+                BrowserTabStrip(tabs: tabs)
+            }
+            // Each tab's own address field.
+            BrowserToolbar(
+                page: tabs.selected, tabs: tabs, placement: placement,
+                close: close, popOut: popOut, showingDownloads: $showingDownloads)
+                .id(tabs.selected.id)
+            Divider().overlay(ReviewColors.border)
+            // Every tab's page stays in the window, the ones not in front
+            // hidden: Chromium keeps them as they are (and throttles them),
+            // and switching back doesn't reload.
+            ZStack {
+                ForEach(tabs.pages) { page in
+                    BrowserPageContent(page: page, shown: page === tabs.selected)
+                }
+            }
+            if placement != .tile {
+                BrowserDockedDevTools(page: tabs.selected)
+                    .id(tabs.selected.id)
+            }
+        }
+        .background(ReviewColors.background)
+        .onReceive(NotificationCenter.default.publisher(for: .browserFocusAddress)) { note in
+            // For a tab not in front: switch to it first, then its address.
+            guard let page = note.object as? BrowserPage, page.tabs === tabs, page !== tabs.selected else { return }
+            tabs.select(page, focus: false)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .browserFocusAddress, object: page)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .browserShowDownloads)) { note in
+            guard let page = note.object as? BrowserPage, page.tabs === tabs else { return }
+            // After the button is in the toolbar, for the popover to point at.
+            DispatchQueue.main.async { showingDownloads = true }
+        }
+    }
+}
+
+/// The toolbar for the tab in front.
+private struct BrowserToolbar: View {
+    @ObservedObject var page: BrowserPage
+    let tabs: BrowserTabs
+    let placement: BrowserView.Placement
+    let close: () -> Void
+    let popOut: (() -> Void)?
+    @Binding var showingDownloads: Bool
+
+    @ObservedObject private var center = BrowserCenter.shared
+
     @State private var address = ""
     @State private var editing = false
     @FocusState private var addressFocused: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            Divider().overlay(ReviewColors.border)
-            ZStack {
-                BrowserContent(view: page.container)
-                if let problem = page.problem { problemView(problem) }
-            }
-            .overlay {
-                if page.agentActive {
-                    AgentGlow().transition(.opacity.animation(.easeInOut(duration: 0.35)))
-                }
-            }
-            if docksDevTools, page.devTools == .docked {
-                DevToolsResizeHandle(height: $center.devToolsHeight)
-                BrowserDevTools(page: page)
-                    .frame(height: center.devToolsHeight)
-            }
-        }
-        .background(ReviewColors.background)
-        .onAppear { address = page.url }
-        .onChange(of: page.url) { url in if !editing { address = url } }
-        .onChange(of: addressFocused) { page.addressFocused = $0 }
-        .onReceive(NotificationCenter.default.publisher(for: .browserFocusAddress)) { note in
-            guard (note.object as? BrowserPage) === page else { return }
-            addressFocused = true
-        }
-    }
-
-    private var toolbar: some View {
         HStack(spacing: 2) {
             BrowserButton(symbol: "chevron.left", help: "Back", enabled: page.canGoBack) { page.run(.back) }
             BrowserButton(symbol: "chevron.right", help: "Forward", enabled: page.canGoForward) { page.run(.forward) }
@@ -88,6 +110,11 @@ struct BrowserView: View {
                 }
                 .padding(.horizontal, 4)
 
+            // With more than one tab, + is at the end of the tab strip.
+            if tabs.pages.count == 1 {
+                BrowserButton(symbol: "plus", help: "New Tab (⌘T)") { tabs.newTab() }
+            }
+
             if page.agentActive {
                 HStack(spacing: 3) {
                     Image(systemName: "cursorarrow.motionlines").font(.system(size: 9, weight: .semibold))
@@ -118,6 +145,11 @@ struct BrowserView: View {
                 .help("Console errors: \(page.consoleErrors.last ?? "")\nClick for DevTools")
             }
 
+            // Only once something was downloaded this session, or the list
+            // was asked for (View › Browser Options › Downloads, ⌥⌘L).
+            if !center.downloads.isEmpty || showingDownloads {
+                BrowserDownloadsControl(showing: $showingDownloads)
+            }
             BrowserDeviceControl(page: page)
             BrowserButton(
                 symbol: page.picking ? "scope" : "cursorarrow.rays",
@@ -157,6 +189,34 @@ struct BrowserView: View {
         .padding(.horizontal, 6)
         .frame(height: 34)
         .background(ReviewColors.surface)
+        .onAppear { address = page.url }
+        .onDisappear { page.addressFocused = false }
+        .onChange(of: page.url) { url in if !editing { address = url } }
+        .onChange(of: addressFocused) { page.addressFocused = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: .browserFocusAddress)) { note in
+            guard (note.object as? BrowserPage) === page else { return }
+            addressFocused = true
+        }
+    }
+}
+
+/// A tab's page: shown when it's the tab in front, else hidden.
+private struct BrowserPageContent: View {
+    @ObservedObject var page: BrowserPage
+    let shown: Bool
+
+    var body: some View {
+        ZStack {
+            BrowserContent(view: page.container, hidden: !shown)
+            if shown, let problem = page.problem { problemView(problem) }
+        }
+        .overlay {
+            if shown, page.agentActive {
+                AgentGlow().transition(.opacity.animation(.easeInOut(duration: 0.35)))
+            }
+        }
+        .allowsHitTesting(shown)
+        .accessibilityHidden(!shown)
     }
 
     private func problemView(_ problem: String) -> some View {
@@ -176,6 +236,24 @@ struct BrowserView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ReviewColors.background)
+    }
+}
+
+/// The tab in front's DevTools, docked under the page (not in a grid tile:
+/// there they're a tile of their own).
+private struct BrowserDockedDevTools: View {
+    @ObservedObject var page: BrowserPage
+
+    @ObservedObject private var center = BrowserCenter.shared
+
+    var body: some View {
+        if page.devTools == .docked {
+            VStack(spacing: 0) {
+                DevToolsResizeHandle(height: $center.devToolsHeight)
+                BrowserDevTools(page: page)
+                    .frame(height: center.devToolsHeight)
+            }
+        }
     }
 }
 
@@ -262,9 +340,18 @@ private struct DevToolsResizeHandle: View {
 struct BrowserContent: NSViewRepresentable {
     let view: BrowserContainerView
 
-    func makeNSView(context: Context) -> BrowserContainerView { view }
+    /// A tab not in front: in the window, but not drawn, clicked or (in
+    /// Chromium) painted.
+    var hidden = false
 
-    func updateNSView(_ nsView: BrowserContainerView, context: Context) {}
+    func makeNSView(context: Context) -> BrowserContainerView {
+        view.isHidden = hidden
+        return view
+    }
+
+    func updateNSView(_ nsView: BrowserContainerView, context: Context) {
+        if nsView.isHidden != hidden { nsView.isHidden = hidden }
+    }
 }
 
 struct BrowserButton: View {
@@ -300,4 +387,8 @@ extension Notification.Name {
     /// Put the keyboard in a page's address field (⌘L). The object is the
     /// BrowserPage.
     static let browserFocusAddress = Notification.Name("KinTermBrowserFocusAddress")
+
+    /// Show the downloads list in a page's toolbar: one started there, or
+    /// View › Browser Options › Downloads. The object is the BrowserPage.
+    static let browserShowDownloads = Notification.Name("KinTermBrowserShowDownloads")
 }

@@ -4,6 +4,8 @@
 #   kinterm-browser open [url]   open the browser (and a page): 3000, localhost:5173, example.com
 #   kinterm-browser reload|back|forward|devtools|close
 #   kinterm-browser window       move the browser into its own window, or back
+#   kinterm-browser tab [url]    a new tab in front (agents then use it); tab next|prev|close|N
+#                                (N from 1), tab list
 #   kinterm-browser device [d]   show the page as a phone, tablet or screen size: iphone-16,
 #                                390x844x3,mobile,touch, rotate, off; list for the presets
 #   kinterm-browser status       what's open, as JSON
@@ -32,7 +34,7 @@ fi
 export KINTERM_BROWSER_SOCKET
 
 usage() {
-  sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 request() {
@@ -99,6 +101,31 @@ case "$command" in
     text=$(osascript -l JavaScript -e 'function run(argv) {
       const reply = JSON.parse(argv[0]);
       return (reply.ok ? "" : "error:") + (reply.ok ? reply.text || "" : reply.error || "no reply from KinTerm");
+    }' "$reply" 2>/dev/null || echo "error:no reply from KinTerm")
+    case "$text" in
+      error:*)
+        echo "kinterm-browser: ${text#error:}" >&2
+        exit 1
+        ;;
+    esac
+    printf '%s\n' "$text"
+    ;;
+  tab | tabs)
+    case "${1:-}" in
+      next | prev | close) body="{\"cmd\":\"tab\",\"action\":\"$1\"}" ;;
+      list | ls) body='{"cmd":"tab","action":"list"}' ;;
+      "") body='{"cmd":"tab"}'
+        [ "$command" = tabs ] && body='{"cmd":"tab","action":"list"}' ;;
+      *[!0-9]*) body="{\"cmd\":\"tab\",\"url\":$(json_string "$*")}" ;;
+      *) body="{\"cmd\":\"tab\",\"action\":\"select\",\"index\":$1}" ;;
+    esac
+    reply=$(request "$body")
+    # One line per tab: > in front, * agents use it.
+    text=$(osascript -l JavaScript -e 'function run(argv) {
+      const reply = JSON.parse(argv[0]);
+      if (!reply.ok) return "error:" + (reply.error || "no reply from KinTerm");
+      return (reply.tabs || []).map((t, i) => (t.front ? ">" : " ") + (t.agents ? "*" : " ") + " " + (i + 1) + "  "
+        + (t.title && t.title !== t.url ? t.title + "  " : "") + t.url).join("\n");
     }' "$reply" 2>/dev/null || echo "error:no reply from KinTerm")
     case "$text" in
       error:*)

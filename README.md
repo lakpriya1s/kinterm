@@ -111,7 +111,8 @@ off, or to include agents that finish. <kbd>⌘</kbd><kbd>J</kbd> does it by han
 **The browser** (<kbd>⌘</kbd><kbd>⇧</kbd><kbd>B</kbd>) shows your dev server beside the
 terminal: type `3000` or `localhost:5173` in its address bar, run
 `kinterm-browser open 3000`, or ⌘-click a localhost link. It's Chromium, with Chrome's
-DevTools docked under the page (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>I</kbd>), and it can move into a
+DevTools docked under the page (<kbd>⌥</kbd><kbd>⌘</kbd><kbd>I</kbd>), tabs
+(<kbd>⌘</kbd><kbd>T</kbd>; links that open a new window open a tab), and it can move into a
 window of its own. Agents can use it too: they open pages, click, type and read the
 console and network requests through an MCP server (Chrome DevTools MCP, pointed at this
 browser). While they do, the page glows blue and shows their cursor and clicks. The

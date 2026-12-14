@@ -41,6 +41,8 @@ enum BrowserEngine {
         let recover: VoidFn?
         /// Missing from a module older than this KinTerm.
         let devTools: DevToolsFn?
+        /// Missing from a module older than this KinTerm.
+        let cancelDownload: HandleIntFn?
     }
 
     enum Command: Int32 { case back = 0, forward, reload, stop, hardReload }
@@ -156,7 +158,8 @@ enum BrowserEngine {
             edit: symbol("kt_browser_edit", HandleIntFn.self), close: close, shutdown: shutdown,
             stalledSeconds: symbol("kt_browser_stalled_seconds", SecondsFn.self),
             recover: symbol("kt_browser_recover", VoidFn.self),
-            devTools: symbol("kt_browser_devtools", DevToolsFn.self))
+            devTools: symbol("kt_browser_devtools", DevToolsFn.self),
+            cancelDownload: symbol("kt_browser_cancel_download", HandleIntFn.self))
         isRunning = true
 
         // Chromium's processes end with KinTerm.
@@ -217,6 +220,11 @@ enum BrowserEngine {
         guard let data = try? JSONSerialization.data(withJSONObject: params),
               let json = String(data: data, encoding: .utf8) else { return false }
         return run(handle, method, json) != 0
+    }
+
+    /// Stop a download the page started (its id from the module).
+    static func cancelDownload(_ handle: UnsafeMutableRawPointer, id: UInt32) {
+        api?.cancelDownload?(handle, Int32(bitPattern: id))
     }
 
     static func closeDevTools(_ handle: UnsafeMutableRawPointer) {

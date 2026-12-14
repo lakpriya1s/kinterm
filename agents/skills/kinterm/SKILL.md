@@ -28,6 +28,8 @@ When you start or change a dev server, open it beside the user's terminal:
 ```sh
 kinterm-browser open 3000            # or localhost:5173, or a full URL
 kinterm-browser reload               # after a change
+kinterm-browser tab localhost:3000/admin   # a second page in a new tab, leaving the user's
+kinterm-browser tabs                 # the browser's tabs (> in front, * yours)
 kinterm-browser status               # what's open
 ```
 
@@ -38,8 +40,14 @@ a restart.
 
 `kinterm-browser` is on the PATH of every KinTerm terminal. Opening the
 browser doesn't take the keyboard from the user. The browser is your tab's:
-it opens beside the terminal you run in, and the MCP tools only see that
-page, never another tab's.
+it opens beside the terminal you run in, and the MCP tools only see your
+page, never another terminal's.
+
+The browser has tabs. You use one at a time: the one in front when you
+start, and it stays yours while you work, even if the user switches to
+another tab. `kinterm-browser tab URL` opens a page in a new tab and makes
+it yours; use it rather than navigating away from a page the user has
+open.
 
 If the `kinterm-browser` MCP server is connected, use its tools to check
 your change works instead of assuming it does: navigate, take a snapshot,
