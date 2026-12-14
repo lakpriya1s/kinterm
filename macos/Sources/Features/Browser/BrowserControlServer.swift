@@ -79,6 +79,9 @@ final class BrowserControlServer {
             return
         }
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        // Terminals fork and exec without closing what they inherit: keep
+        // the socket out of every shell and agent KinTerm starts.
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         listener = fd
 
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
@@ -95,6 +98,11 @@ final class BrowserControlServer {
         while true {
             let client = Darwin.accept(listener, nil, nil)
             guard client >= 0 else { return }
+            // Before anything else: `spawn` opens a terminal while this
+            // connection is open, and a shell that inherited it would hold
+            // it open after we close it, so the caller never sees the end
+            // of the reply (agent_spawn timed out though the tab opened).
+            _ = fcntl(client, F_SETFD, FD_CLOEXEC)
             var on: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
             var timeout = timeval(tv_sec: 5, tv_usec: 0)
@@ -127,6 +135,12 @@ final class BrowserControlServer {
                 var out = (try? JSONSerialization.data(withJSONObject: reply, options: [.withoutEscapingSlashes])) ?? Data()
                 out.append(UInt8(ascii: "\n"))
                 out.withUnsafeBytes { _ = write(client, $0.baseAddress, $0.count) }
+                // Ends the reply for the caller even if a child process got a
+                // copy of the connection (one forked between accept and the
+                // fcntl above); close() alone wouldn't. SHUT_WR, not
+                // SHUT_RDWR: macOS refuses that with ENOTCONN once the caller
+                // has closed its side, as `nc` does, and then sends nothing.
+                shutdown(client, SHUT_WR)
                 close(client)
             }
         }

@@ -50,10 +50,14 @@ function ask(request) {
     if (!socketPath || !surface) return reject(new Error("Not running in a KinTerm terminal."));
     const socket = net.createConnection(socketPath);
     let data = "";
-    socket.setTimeout(15000, () => socket.destroy(new Error("KinTerm didn't answer")));
-    socket.on("connect", () => socket.write(JSON.stringify({ ...request, surface }) + "\n"));
-    socket.on("data", (chunk) => (data += chunk));
-    socket.on("end", () => {
+    let finished = false;
+    // The reply is one line: done at its newline, without waiting for the
+    // connection to end (a KinTerm from before the fix let the terminals it
+    // starts inherit the connection, so `spawn` never saw it end).
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      socket.destroy();
       try {
         const reply = JSON.parse(data);
         if (reply.ok) resolve(reply);
@@ -61,14 +65,29 @@ function ask(request) {
       } catch {
         reject(new Error("KinTerm sent an unreadable reply"));
       }
+    };
+    socket.setEncoding("utf8");
+    socket.setTimeout(15000, () => {
+      if (finished) return;
+      finished = true;
+      socket.destroy();
+      reject(new Error("KinTerm didn't answer"));
     });
-    socket.on("error", (error) =>
+    socket.on("connect", () => socket.write(JSON.stringify({ ...request, surface }) + "\n"));
+    socket.on("data", (chunk) => {
+      data += chunk;
+      if (data.includes("\n")) finish();
+    });
+    socket.on("end", finish);
+    socket.on("error", (error) => {
+      if (finished) return;
+      finished = true;
       reject(
         error.code === "ENOENT" || error.code === "ECONNREFUSED"
           ? new Error("KinTerm isn't running. Open KinTerm and try again.")
           : error,
-      ),
-    );
+      );
+    });
   });
 }
 
@@ -342,7 +361,9 @@ const tools = [
         const ready = until === "any" ? picked.some((w) => w.settled) : picked.every((w) => w.settled);
         if (ready) return picked.map(describe).join("\n");
         if (Date.now() > deadline) return "Still working:\n" + picked.map(describe).join("\n");
-        await sleep(2000);
+        // A round trip on the socket costs a few milliseconds, so look
+        // often: the orchestrator hears a worker is done within half a second.
+        await sleep(Math.min(500, Math.max(0, deadline - Date.now())));
       }
     },
   },
