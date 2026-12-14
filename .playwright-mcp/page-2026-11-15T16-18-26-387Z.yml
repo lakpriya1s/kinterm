@@ -1,0 +1,89 @@
+- article [ref=e2]:
+  - code [ref=e4]: "title: Sample tags: [a, b]"
+  - heading [level=1] [ref=e5]:
+    - text: Heading
+    - emphasis [ref=e6]: one
+    - text: with
+    - code [ref=e7]: code
+  - paragraph [ref=e8]:
+    - text: Intro paragraph with
+    - strong [ref=e9]: bold
+    - text: ","
+    - emphasis [ref=e10]: italic
+    - text: ","
+    - strong [ref=e11]:
+      - emphasis [ref=e12]: both
+    - text: ","
+    - deletion [ref=e13]: struck
+    - text: ", a"
+    - link "link" [ref=e14] [cursor=pointer]:
+      - /url: https://example.com
+    - text: ", an autolink"
+    - link "https://ghostty.org" [ref=e15] [cursor=pointer]:
+      - /url: https://ghostty.org
+    - text: ", a bare"
+    - link "https://kinterm.dev/docs" [ref=e16] [cursor=pointer]:
+      - /url: https://kinterm.dev/docs
+    - text: . and snake_case_word stays. Hard break here next line. Escaped *stars* and 5 * 3 * 2 math. A
+    - link "ref link" [ref=e17] [cursor=pointer]:
+      - /url: https://example.com/docs
+    - text: and
+    - link "AGENTS.md" [ref=e18] [cursor=pointer]:
+      - /url: AGENTS.md#commands
+    - text: .
+  - heading "Setext heading" [level=2] [ref=e19]
+  - list [ref=e20]:
+    - listitem [ref=e21]: item one
+    - listitem [ref=e22]:
+      - text: item two
+      - list [ref=e23]:
+        - listitem [ref=e24]:
+          - text: nested
+          - emphasis [ref=e25]: a
+        - listitem [ref=e26]: nested b
+    - listitem [ref=e27]:
+      - checkbox [disabled] [ref=e28]
+      - text: todo task
+    - listitem [ref=e29]:
+      - checkbox [checked] [disabled] [ref=e30]
+      - text: done task
+  - list [ref=e31]:
+    - listitem [ref=e32]:
+      - paragraph [ref=e33]: first
+    - listitem [ref=e34]:
+      - paragraph [ref=e35]: second
+      - paragraph [ref=e36]: loose paragraph in second
+  - list [ref=e37]:
+    - listitem [ref=e38]: other delim starts new list
+  - blockquote [ref=e39]:
+    - paragraph [ref=e40]:
+      - text: A quote with
+      - strong [ref=e41]: bold
+      - text: continued lazily
+    - blockquote [ref=e42]:
+      - paragraph [ref=e43]: nested quote
+  - table [ref=e44]:
+    - rowgroup [ref=e45]:
+      - row [ref=e46]:
+        - columnheader "Name" [ref=e47]
+        - columnheader "Value" [ref=e48]
+        - columnheader "Right" [ref=e49]
+    - rowgroup [ref=e50]:
+      - row [ref=e51]:
+        - cell [ref=e52]:
+          - code [ref=e53]: a|b
+        - cell "1" [ref=e54]
+        - cell "x" [ref=e55]
+      - row [ref=e56]:
+        - cell "plain" [ref=e57]
+        - cell [ref=e58]:
+          - strong [ref=e59]: "2"
+        - cell "y" [ref=e60]
+  - code [ref=e62]: "func hello() -> String { return \"hi\" } // comment"
+  - code [ref=e64]: indented code block
+  - group [ref=e65]:
+    - generic "More" [ref=e66]
+  - separator [ref=e67]
+  - paragraph [ref=e68]:
+    - img "missing image" [ref=e69]
+    - text: ⌘ © & raw 1 < 2 > 0

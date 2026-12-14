@@ -87,7 +87,7 @@ struct OnboardingView: View {
                     .buttonStyle(OnboardingButtonStyle(primary: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(connect.state == .working)
-                    .help("Install the KinTerm skill and the browser's tools for Claude Code and Codex")
+                    .help("Install the KinTerm skill and the browser's tools for Claude Code, Codex and Antigravity")
             } else {
                 Button(primaryTitle) { next() }
                     .buttonStyle(OnboardingButtonStyle(primary: true))
@@ -224,12 +224,12 @@ private struct OnboardingClaude: View {
         VStack(alignment: .leading, spacing: 14) {
             OnboardingHeading(
                 title: "Connect Your Agents",
-                detail: "Claude Code and Codex. Each config folder is an account.")
+                detail: "Claude Code, Codex and Antigravity. Each config folder is an account.")
 
             if folders.isEmpty {
                 OnboardingNote(
                     symbol: "questionmark.folder",
-                    text: "No Claude Code or Codex config yet. Run one of them once, then reopen KinTerm › Setup Assistant.")
+                    text: "No Claude Code, Codex or Antigravity config yet. Run one of them once, then reopen KinTerm › Setup Assistant.")
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -289,7 +289,7 @@ private struct OnboardingClaude: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(Capsule().strokeBorder(OnboardingColors.border))
-            Text(AgentAccountStore.name(for: folder.url.lastPathComponent))
+            Text(AgentAccountStore.name(for: AgentAccountStore.accountID(for: folder.url, agent: folder.agent)))
                 .font(.system(size: 13, weight: .semibold))
             Text((folder.url.path as NSString).abbreviatingWithTildeInPath)
                 .font(.system(size: 11.5, design: .monospaced))
@@ -391,7 +391,7 @@ extension OnboardingTools {
         case .idle, .working:
             OnboardingNote(
                 symbol: "sparkles",
-                text: "Connect Agents installs the KinTerm skill and tools, so Claude Code and Codex can run "
+                text: "Connect Agents installs the KinTerm skill and tools, so Claude Code, Codex and Antigravity can run "
                     + "servers in a pane, show you Markdown, start agents in other tabs"
                     + (BrowserEngine.isInstalled ? " and drive the browser" : "")
                     + ". Restart running agents after.")
@@ -419,7 +419,8 @@ final class OnboardingConnect: ObservableObject {
         state = .working
         BrowserAgentInstaller.connect(
             claudeFolders: BrowserAgentInstaller.claudeFolders,
-            codexFolders: BrowserAgentInstaller.codexFolders
+            codexFolders: BrowserAgentInstaller.codexFolders,
+            agyFolders: BrowserAgentInstaller.agyFolders
         ) { [weak self] outcomes in
             self?.outcomes = outcomes
             self?.state = .done

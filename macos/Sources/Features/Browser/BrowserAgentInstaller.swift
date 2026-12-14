@@ -4,14 +4,14 @@ import AppKit
 /// Assistant's Connect Agents, or Browser Options › Let Agents Use the
 /// Browser…):
 /// - the KinTerm skill (agents/skills/kinterm/SKILL.md), into each Claude
-///   Code and Codex account's `skills/kinterm/`, which tells agents about
-///   the browser, Review Changes and the Markdown Viewer;
+///   Code, Codex and Antigravity config folder's `skills/kinterm/`, which
+///   tells agents about the browser, Review Changes and the Markdown Viewer;
 /// - two MCP servers: `kinterm` (panes, notifications, the review, the
 ///   Markdown Viewer, and agents in other tabs: `kinterm-ctl mcp`) and,
 ///   with the browser,
 ///   `kinterm-browser`. The CLIs are copied to `~/.config/kinterm/browser/`
 ///   (a path that stays put when KinTerm moves) and added to each Claude
-///   Code and Codex account, with their own `mcp add` commands.
+///   Code, Codex and Antigravity setup, with their own `mcp add` commands.
 enum BrowserAgentInstaller {
     static let serverName = "kinterm-browser"
     static let controlServerName = "kinterm"
@@ -42,7 +42,7 @@ enum BrowserAgentInstaller {
     /// and the skill.
     @MainActor
     static func updateInstalledCLI() {
-        let folders = claudeFolders + codexFolders
+        let folders = claudeFolders + codexFolders + agyFolders
         let codex = codexFolders
         DispatchQueue.global(qos: .utility).async {
             if FileManager.default.fileExists(atPath: cliURL.path) { try? installCLI() }
@@ -107,8 +107,20 @@ enum BrowserAgentInstaller {
     @MainActor
     static var codexFolders: [URL] { folders(of: .codex) }
 
+    /// Antigravity config folder (~/.gemini/config), when Antigravity is present.
+    @MainActor
+    static var agyFolders: [URL] { folders(of: .agy) }
+
     @MainActor
     private static func folders(of agent: AgentKind) -> [URL] {
+        if agent == .agy {
+            var urls = AgentAccountStore.configFolders(for: .agy)
+            for account in AgentAccountStore.shared.accounts(of: .agy) {
+                let url = account.folder.map { URL(fileURLWithPath: $0) } ?? agent.defaultConfigFolder
+                if !urls.contains(where: { $0.standardizedFileURL == url.standardizedFileURL }) { urls.append(url) }
+            }
+            return urls
+        }
         let home = FileManager.default.homeDirectoryForCurrentUser
         var urls = [home.appendingPathComponent(agent.folderPrefix)]
         for account in AgentAccountStore.shared.accounts(of: agent) {
@@ -124,6 +136,7 @@ enum BrowserAgentInstaller {
     static func presentConnect() {
         let folders = claudeFolders
         let codex = codexFolders
+        let agy = agyFolders
         let alert = NSAlert()
         alert.messageText = "Let agents use KinTerm?"
         // The skill comes along: it's what tells agents the browser is there.
@@ -132,22 +145,23 @@ enum BrowserAgentInstaller {
                 : urls.map { ($0.path as NSString).abbreviatingWithTildeInPath }.joined(separator: ", ")
         }
         alert.informativeText = """
-            Adds the "\(controlServerName)" and "\(serverName)" MCP servers to Claude Code (\(list(folders))) \
-            and Codex (\(list(codex))), if they're installed. Agents can then run things in a pane beside \
-            them, notify you, open the review, start other agents in tabs of their own and work with them; \
-            and open pages, click and type, and read the console, network requests and performance of the \
-            browser in your KinTerm window.
+            Adds the "\(controlServerName)" and "\(serverName)" MCP servers to Claude Code (\(list(folders))), \
+            Codex (\(list(codex))) and Antigravity (\(list(agy))), if they're installed. Agents can then run \
+            things in a pane beside them, notify you, open the review, start other agents in tabs of their own \
+            and work with them; and open pages, click and type, and read the console, network requests and \
+            performance of the browser in your KinTerm window.
 
             An agent only ever controls its own terminal and the tabs it started, never your other tabs.
 
-            It runs `claude mcp add` and `codex mcp add`. Remove them any time with `claude mcp remove <name>` \
-            or `codex mcp remove <name>`. Restart running agents to pick them up. Needs Node.js.
+            It runs `claude mcp add`, `codex mcp add` and `agy mcp add`. Remove them any time with \
+            `claude mcp remove <name>`, `codex mcp remove <name>` or `agy mcp remove <name>`. Restart running \
+            agents to pick them up. Needs Node.js.
             """
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
-        connect(claudeFolders: folders, codexFolders: codex) { report in
+        connect(claudeFolders: folders, codexFolders: codex, agyFolders: agy) { report in
                 let done = NSAlert()
                 done.messageText = report.allSatisfy(\.ok) ? "Agents can use KinTerm" : "Some agents weren't set up"
                 done.informativeText = report.map { "\($0.ok ? "✓" : "✗") \($0.name): \($0.detail)" }
@@ -158,9 +172,14 @@ enum BrowserAgentInstaller {
 
     /// Install everything, off the main thread, then report on the main
     /// thread.
-    static func connect(claudeFolders: [URL], codexFolders: [URL], completion: @escaping ([Outcome]) -> Void) {
+    static func connect(
+        claudeFolders: [URL],
+        codexFolders: [URL],
+        agyFolders: [URL] = [],
+        completion: @escaping ([Outcome]) -> Void
+    ) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let report = connect(claudeFolders: claudeFolders, codexFolders: codexFolders)
+            let report = connect(claudeFolders: claudeFolders, codexFolders: codexFolders, agyFolders: agyFolders)
             DispatchQueue.main.async { completion(report) }
         }
     }
@@ -171,9 +190,9 @@ enum BrowserAgentInstaller {
         let detail: String
     }
 
-    private static func connect(claudeFolders: [URL], codexFolders: [URL]) -> [Outcome] {
+    private static func connect(claudeFolders: [URL], codexFolders: [URL], agyFolders: [URL]) -> [Outcome] {
         var outcomes: [Outcome] = []
-        for folder in claudeFolders + codexFolders {
+        for folder in claudeFolders + codexFolders + agyFolders {
             let name = "KinTerm skill (\((folder.path as NSString).abbreviatingWithTildeInPath))"
             do {
                 try installSkill(into: folder)
@@ -228,6 +247,20 @@ enum BrowserAgentInstaller {
             }
         } else {
             outcomes.append(Outcome(name: "Codex", ok: true, detail: "not installed, skipped"))
+        }
+
+        if shell("command -v agy").status == 0 {
+            for server in servers {
+                _ = shell("agy mcp remove \(server.name)")
+                // agy requires flags before <name>.
+                let result = shell(
+                    "agy mcp add -e \(socket) \(server.name) -- \(shellQuote(server.cli.path)) mcp")
+                outcomes.append(Outcome(
+                    name: "Antigravity: \(server.name)", ok: result.status == 0,
+                    detail: result.status == 0 ? "added" : result.output))
+            }
+        } else {
+            outcomes.append(Outcome(name: "Antigravity", ok: true, detail: "not installed, skipped"))
         }
         return outcomes
     }
