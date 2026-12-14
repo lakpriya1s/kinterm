@@ -300,7 +300,8 @@ private struct AgentsPanelRow: View {
                 AgentFaceView(
                     state: row.status.state, size: 24,
                     background: hovering || selected ? PanelColors.rowHover : PanelColors.background,
-                    agents: row.controller.agentCount, shells: row.controller.shellCount)
+                    agents: row.controller.agentCount, shells: row.controller.shellCount,
+                    watching: row.status.watching)
                     .frame(width: columns.face, height: columns.face)
 
                 VStack(alignment: .leading, spacing: 1) {

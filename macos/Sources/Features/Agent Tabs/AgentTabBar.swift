@@ -1047,7 +1047,8 @@ private struct AgentTabButton: View {
                     AgentFaceView(
                         state: status.state, size: faceSize, background: background, motion: model.faceMotion,
                         agents: tab.agents, shells: tab.shells,
-                        subagents: status.state == .working ? tab.subagents : 0)
+                        subagents: status.state == .working ? tab.subagents : 0,
+                        watching: status.watching)
                 } else {
                     ShellGlyphView(size: faceSize)
                 }

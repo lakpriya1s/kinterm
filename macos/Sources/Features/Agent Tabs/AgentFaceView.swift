@@ -34,11 +34,16 @@ struct AgentFaceView: View {
     var shells: Int
     var subagents: Int
 
+    /// A working program that's only waiting in the background, such as an
+    /// agent with a monitor running. Drawn as working, but slower, so it
+    /// doesn't look as busy as one running tools right now.
+    var watching: Bool
+
     @ObservedObject private var settings = AgentTabBarSettings.shared
 
     init(
         state: State, size: CGFloat = 40, background: Color = AgentTabBarColors.bar, motion: Motion = .all,
-        style: Style? = nil, agents: Int = 1, shells: Int = 0, subagents: Int = 0
+        style: Style? = nil, agents: Int = 1, shells: Int = 0, subagents: Int = 0, watching: Bool = false
     ) {
         self.state = state
         self.size = size
@@ -48,6 +53,7 @@ struct AgentFaceView: View {
         self.agents = agents
         self.shells = shells
         self.subagents = subagents
+        self.watching = watching && state == .working
     }
 
     private var style: Style { styleOverride ?? settings.faceStyle }
@@ -75,7 +81,8 @@ struct AgentFaceView: View {
     var body: some View {
         let scale = size / 40
         TimelineView(.animation(minimumInterval: frameInterval, paused: frameInterval == nil)) { context in
-            let time = context.date.timeIntervalSinceReferenceDate
+            // Watching moves at a quarter of the speed.
+            let time = context.date.timeIntervalSinceReferenceDate * (watching ? 0.25 : 1)
             Canvas { gc, _ in
                 gc.scaleBy(x: scale, y: scale)
                 gc.translateBy(x: Self.pad, y: Self.pad)
@@ -101,6 +108,7 @@ struct AgentFaceView: View {
     private var frameInterval: Double? {
         switch (state, motion) {
         case (_, .none): return nil
+        case (.working, _) where watching: return 1.0 / 15
         case (.working, _), (.blocked, _): return 1.0 / 30
         // Bots sleep still; every other set's idle face breathes or fades.
         case (.idle, .all): return style == .bots ? nil : 1.0 / 12
@@ -114,7 +122,7 @@ struct AgentFaceView: View {
         var parts: [String]
         switch state {
         case .idle: parts = ["Idle"]
-        case .working: parts = ["Working"]
+        case .working: parts = [watching ? "Watching in the background" : "Working"]
         case .done: parts = ["Done"]
         case .blocked: parts = ["Waiting on you"]
         case .error: parts = ["Error"]
@@ -348,7 +356,7 @@ struct AgentTabFaceView: View {
 
     var body: some View {
         if let status, status.state != .clear {
-            AgentFaceView(state: status.state, size: 16, background: .clear)
+            AgentFaceView(state: status.state, size: 16, background: .clear, watching: status.watching)
         }
     }
 }
@@ -370,7 +378,7 @@ extension Ghostty.Action.ProgramStatus {
     var stateLabel: String {
         switch state {
         case .idle: return "Idle"
-        case .working: return "Working"
+        case .working: return watching ? "Watching · resumes on its own" : "Working"
         case .done: return "Done · unread"
         case .error: return "Error"
         case .clear: return ""

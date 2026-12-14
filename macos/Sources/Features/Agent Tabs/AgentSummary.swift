@@ -417,7 +417,8 @@ private struct AgentSummaryCard: View {
             // is looking at it.
             AgentFaceView(
                 state: status.state, size: 26, background: .clear, motion: .all,
-                agents: entry.controller.agentCount, shells: entry.controller.shellCount)
+                agents: entry.controller.agentCount, shells: entry.controller.shellCount,
+                watching: status.watching)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)

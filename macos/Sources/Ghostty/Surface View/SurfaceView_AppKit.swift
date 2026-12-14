@@ -1885,6 +1885,7 @@ extension Ghostty {
                 programStatus = nil
                 programChildren = [:]
                 programReportsOwnStatus = false
+                programHookState = nil
                 programWorkStartedAt = nil
                 return
             }
@@ -1901,17 +1902,15 @@ extension Ghostty {
             if status.account == nil {
                 programReportsOwnStatus = true
                 if previous?.app == status.app { status.account = previous?.account }
+                status.watching = programIsWatching(status)
             } else if programReportsOwnStatus, var previous {
-                if previous.account != status.account
-                    || previous.context != status.context
-                    || previous.shells != status.shells
-                    || previous.last != status.last {
-                    previous.account = status.account
-                    previous.context = status.context
-                    previous.shells = status.shells
-                    previous.last = status.last
-                    programStatus = previous
-                }
+                programHookState = status.state
+                previous.account = status.account
+                previous.context = status.context
+                previous.shells = status.shells
+                previous.last = status.last
+                previous.watching = programIsWatching(previous)
+                if previous != programStatus { programStatus = previous }
                 return
             }
 
@@ -1953,6 +1952,19 @@ extension Ghostty {
                 showAgentNotification(title: "\(tab) stopped with an error", body: body, state: .error)
             default:
                 break
+            }
+        }
+
+        /// Whether a program that says it's working is only waiting in the
+        /// background, like an agent whose turn ended while a monitor it
+        /// started still watches something. The program's own reports say
+        /// working for both; our hook saw the turn end, and the background
+        /// shell is what it waits on.
+        private func programIsWatching(_ status: Action.ProgramStatus) -> Bool {
+            guard status.state == .working, (status.shells ?? 0) > 0 else { return false }
+            switch programHookState {
+            case .done?, .idle?: return true
+            default: return false
             }
         }
 
